@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { authFetch } from '@/lib/authFetch';
-import { INTAKE_GOVERNORATES } from '@/lib/recruitmentV2/intake';
+import { INTAKE_GOVERNORATES } from '@/lib/recruitmentV2/governorates';
 
 type Ad = {
   adId: string;

@@ -15,7 +15,12 @@ import { defaultCandidateFields, type Candidate } from '@/lib/recruitment/types'
 import { candidateToRow } from '@/lib/recruitment/recruitmentSheetParser';
 import { CANDIDATE_V2_COLS } from './store';
 
-export const INTAKE_GOVERNORATES = ['الإسكندرية', 'القاهرة', 'المنصورة'] as const;
+// INTAKE_GOVERNORATES lives in ./governorates (import-free) so 'use
+// client' pages can use the list without pulling in ./store →
+// lib/googleSheets → next/headers (that chain broke the Netlify
+// production build, deploy 6b0e07a6, 2026-12-01). Re-exported here so
+// server code keeps importing it from intake.ts.
+export { INTAKE_GOVERNORATES } from './governorates';
 
 export type IntakeInput = {
   fullName: string;
