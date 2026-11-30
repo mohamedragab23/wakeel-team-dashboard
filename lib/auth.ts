@@ -2,7 +2,7 @@ import { getSheetData } from './googleSheets';
 import { parseAdminsSheetDataMatrix, ADMIN_SHEET_TAB_CANDIDATES } from './adminsSheetParser';
 import { jwtAdminOrgRoleFromSheet } from './adminFeatureAccess';
 import { normalizeSupervisorCodeForMatch } from './dataFilter';
-import { RECRUITMENT_MANAGER_PERMISSION } from './authConstants';
+import { deriveRecruitmentRole } from './recruitmentV2/roles';
 import { getSessionVersion } from '@/lib/sessionVersion';
 import { isAccountDisabledPermissions } from '@/lib/accountDisable';
 import jwt from 'jsonwebtoken';
@@ -24,7 +24,7 @@ export interface AuthResult {
   adminOrgRole?: 'full' | 'regional' | 'zone';
   /** ربط بكود صف في شيت المشرفين لنطاق الشجرة */
   linkedSupervisorCode?: string;
-  role?: 'supervisor' | 'admin' | 'recruitment_manager';
+  role?: 'supervisor' | 'admin' | 'recruitment_manager' | 'advertising_girl';
   token?: string;
 }
 
@@ -187,12 +187,16 @@ export async function authenticateAdmin(code: string, password: string): Promise
         .trim();
       const adminOrgRole = jwtAdminOrgRoleFromSheet(a.adminPositionRaw, permissionsNorm);
 
-      // مسؤول التعيينات: عمود الصلاحيات = recruitment_manager
-      const isRecruitmentManager =
-        permissionsNorm.toLowerCase() === RECRUITMENT_MANAGER_PERMISSION;
-      const jwtRole = isRecruitmentManager ? 'recruitment_manager' : 'admin';
-      const svRole = isRecruitmentManager ? 'recruitment_manager' : 'admin';
+      // أدوار التوظيف V2 (Phase 1 helper): يكفي وجود التوكن recruitment_manager
+      // أو advertising_girl ضمن الصلاحيات (فاصلة/مسافة/role:…) — المطابقة
+      // الحرفية القديمة كانت بتتكسر بأي صلاحية زيادة في نفس الخلية.
+      // الأولوية: recruitment_manager ثم advertising_girl ثم admin.
+      const v2Role = deriveRecruitmentRole(permissionsNorm);
+      const jwtRole = v2Role;
+      const svRole = v2Role;
       const sv = await getSessionVersion(svRole, a.code);
+      // adminOrgRole للتوظيف: المدير 'full' (كما كان)، والبنت 'zone' (أضيق نطاق —
+      // هي ليست أدمن أصلاً؛ القيمة خاملة لأن isGrantingAdmin يشترط role === 'admin').
 
       const token = jwt.sign(
         {
@@ -201,7 +205,8 @@ export async function authenticateAdmin(code: string, password: string): Promise
           role: jwtRole,
           permissions: permissionsNorm,
           dataZone: dataZoneNorm,
-          adminOrgRole: isRecruitmentManager ? 'full' : adminOrgRole,
+          adminOrgRole:
+            v2Role === 'recruitment_manager' ? 'full' : v2Role === 'advertising_girl' ? 'zone' : adminOrgRole,
           linkedSupervisorCode: linkedNorm,
           sv,
         },
@@ -215,7 +220,8 @@ export async function authenticateAdmin(code: string, password: string): Promise
         name: a.name,
         permissions: permissionsNorm,
         dataZone: dataZoneNorm,
-        adminOrgRole: isRecruitmentManager ? 'full' : adminOrgRole,
+        adminOrgRole:
+          v2Role === 'recruitment_manager' ? 'full' : v2Role === 'advertising_girl' ? 'zone' : adminOrgRole,
         linkedSupervisorCode: linkedNorm,
         role: jwtRole,
         token,

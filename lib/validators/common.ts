@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const loginBodySchema = z.object({
   code: z.string().min(1, 'الكود مطلوب'),
   password: z.string().min(1, 'كلمة المرور مطلوبة'),
-  role: z.enum(['supervisor', 'admin', 'recruitment_manager']).optional(),
+  role: z.enum(['supervisor', 'admin', 'recruitment_manager', 'advertising_girl']).optional(),
 });
 
 export const terminationPutSchema = z.object({

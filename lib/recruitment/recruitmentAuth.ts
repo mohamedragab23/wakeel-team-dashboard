@@ -13,6 +13,30 @@ export type JwtUser = {
   sv?: number;
 };
 
+/** هل المستخدم فتاة إعلانات (دور V2)؟ البنات لهن مساراتهن الخاصة — لا يدخلن صفحات مسئول التعيينات. */
+export function hasAdvertisingGirlAccess(decoded: JwtUser | null): boolean {
+  return decoded?.role === 'advertising_girl';
+}
+
+/** للـ API (مسارات فتيات الإعلانات): 401/403 أو null إذا مسموح */
+export async function assertAdvertisingGirlApiAccess(decoded: JwtUser | null): Promise<NextResponse | null> {
+  if (!decoded?.role) {
+    return NextResponse.json({ success: false, error: 'غير مصرح - يرجى تسجيل الدخول' }, { status: 401 });
+  }
+  const svErr = await assertSessionVersionValid({
+    role: decoded.role,
+    code: decoded.code,
+    sv: decoded.sv,
+  });
+  if (svErr) {
+    return NextResponse.json({ success: false, error: svErr }, { status: 401 });
+  }
+  if (decoded.role !== 'advertising_girl') {
+    return NextResponse.json({ success: false, error: 'هذا المسار متاح لفتيات الإعلانات فقط' }, { status: 403 });
+  }
+  return null;
+}
+
 /** هل المستخدم يملك صلاحية التعيين؟ */
 export function hasRecruitmentAccess(decoded: JwtUser | null): boolean {
   if (!decoded) return false;

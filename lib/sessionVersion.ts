@@ -10,7 +10,7 @@ import { redisGet, redisIncr, redisSet } from '@/lib/upstashRest';
 
 const memoryStore = new Map<string, number>();
 
-export type SessionPrincipalRole = 'admin' | 'supervisor' | 'recruitment_manager';
+export type SessionPrincipalRole = 'admin' | 'supervisor' | 'recruitment_manager' | 'advertising_girl';
 
 function normalizeLoginCode(role: SessionPrincipalRole, code: string): string {
   const raw = String(code || '')
@@ -64,17 +64,20 @@ export async function bumpSessionVersion(
 
 /**
  * Invalidate every JWT principal key for this login code
- * (admin / recruitment_manager / supervisor) so role switches cannot leave old sessions alive.
+ * (admin / recruitment_manager / advertising_girl / supervisor) so role
+ * switches cannot leave old sessions alive.
  */
 export async function revokeAllSessionsForLoginCode(code: string): Promise<{
   admin: number;
   recruitment_manager: number;
+  advertising_girl: number;
   supervisor: number;
 }> {
   const admin = await bumpSessionVersion('admin', code);
   const recruitment_manager = await bumpSessionVersion('recruitment_manager', code);
+  const advertising_girl = await bumpSessionVersion('advertising_girl', code);
   const supervisor = await bumpSessionVersion('supervisor', code);
-  return { admin, recruitment_manager, supervisor };
+  return { admin, recruitment_manager, advertising_girl, supervisor };
 }
 
 export type JwtSessionClaims = {
@@ -92,7 +95,12 @@ export async function assertSessionVersionValid(
 ): Promise<string | null> {
   if (!decoded?.code || !decoded?.role) return 'جلسة غير صالحة';
   const role = decoded.role as SessionPrincipalRole;
-  if (role !== 'admin' && role !== 'supervisor' && role !== 'recruitment_manager') {
+  if (
+    role !== 'admin' &&
+    role !== 'supervisor' &&
+    role !== 'recruitment_manager' &&
+    role !== 'advertising_girl'
+  ) {
     return 'جلسة غير صالحة';
   }
   const tokenSv = Number(decoded.sv ?? 0);

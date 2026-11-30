@@ -10,7 +10,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'supervisor' | 'admin' | 'recruitment_manager'>('supervisor');
+  const [role, setRole] = useState<'supervisor' | 'admin' | 'recruitment_manager' | 'advertising_girl'>('supervisor');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -38,6 +38,8 @@ export default function LoginPage() {
           router.push(getDefaultAdminHome(data.permissions));
         } else if (data.role === 'recruitment_manager') {
           router.push('/recruitment');
+        } else if (data.role === 'advertising_girl') {
+          router.push('/advertising/intake');
         } else {
           router.push('/dashboard');
         }
@@ -83,7 +85,7 @@ export default function LoginPage() {
                       value="supervisor"
                       checked={role === 'supervisor'}
                       onChange={(e) =>
-                        setRole(e.target.value as 'supervisor' | 'admin' | 'recruitment_manager')
+                        setRole(e.target.value as 'supervisor' | 'admin' | 'recruitment_manager' | 'advertising_girl')
                       }
                     />
                     <span>مشرف</span>
@@ -96,10 +98,23 @@ export default function LoginPage() {
                       value="admin"
                       checked={role === 'admin'}
                       onChange={(e) =>
-                        setRole(e.target.value as 'supervisor' | 'admin' | 'recruitment_manager')
+                        setRole(e.target.value as 'supervisor' | 'admin' | 'recruitment_manager' | 'advertising_girl')
                       }
                     />
                     <span>مدير</span>
+                  </label>
+                  <label htmlFor="role-advertising">
+                    <input
+                      id="role-advertising"
+                      name="role"
+                      type="radio"
+                      value="advertising_girl"
+                      checked={role === 'advertising_girl'}
+                      onChange={(e) =>
+                        setRole(e.target.value as 'supervisor' | 'admin' | 'recruitment_manager' | 'advertising_girl')
+                      }
+                    />
+                    <span>فتاة إعلانات</span>
                   </label>
                   <label htmlFor="role-recruitment">
                     <input
@@ -109,7 +124,7 @@ export default function LoginPage() {
                       value="recruitment_manager"
                       checked={role === 'recruitment_manager'}
                       onChange={(e) =>
-                        setRole(e.target.value as 'supervisor' | 'admin' | 'recruitment_manager')
+                        setRole(e.target.value as 'supervisor' | 'admin' | 'recruitment_manager' | 'advertising_girl')
                       }
                     />
                     <span>مسؤول التعيينات</span>
