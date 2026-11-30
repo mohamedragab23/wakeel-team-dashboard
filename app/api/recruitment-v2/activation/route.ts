@@ -58,7 +58,7 @@ async function requireManagerOrAdmin(request: NextRequest): Promise<
   if (denied) return { ok: false, response: denied };
   const role = decoded?.role ?? '';
   if (role !== 'admin' && role !== 'recruitment_manager') {
-    return NextResponse.json({ success: false, error: 'مسئول التعيينات أو الأدمن فقط' }, { status: 403 });
+    return { ok: false, response: NextResponse.json({ success: false, error: 'مسئول التعيينات أو الأدمن فقط' }, { status: 403 }) };
   }
   return { ok: true, decoded: decoded as Decoded };
 }
