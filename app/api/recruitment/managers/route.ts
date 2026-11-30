@@ -4,7 +4,7 @@ import { verifyToken } from '@/lib/auth';
 import { adminFeatureAllowed, parseLimitedFeatures } from '@/lib/adminFeatureAccess';
 import { getSheetData } from '@/lib/googleSheets';
 import { ADMIN_SHEET_TAB_CANDIDATES, parseAdminsSheetDataMatrix } from '@/lib/adminsSheetParser';
-import { RECRUITMENT_MANAGER_PERMISSION } from '@/lib/authConstants';
+import { isRecruitmentManagerPermissions } from '@/lib/recruitmentV2/roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,8 +35,10 @@ export async function GET(request: NextRequest) {
 
     const { admins } = parseAdminsSheetDataMatrix(adminsData);
     const managers = admins
-      .filter((a) => String(a.permissions || '').trim().toLowerCase() === RECRUITMENT_MANAGER_PERMISSION)
-      .map((a) => ({ code: a.code, name: a.name || a.code }))
+      // Phase 1 helper (token/contains match): the old exact === broke on any
+      // extra permission text in the same cell — same fix as lib/auth.ts.
+      .filter((a) => isRecruitmentManagerPermissions(a.permissions))
+      .map((a) => ({ code: a.code, name: a.name || a.code, dataZone: a.dataZone || '' }))
       .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 
     return NextResponse.json({ success: true, data: managers });

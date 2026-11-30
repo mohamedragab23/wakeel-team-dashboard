@@ -1,0 +1,104 @@
+/**
+ * Recruitment V2 — girl intake (pure, Phase 2).
+ *
+ * An advertising girl enters an applicant she talked to on WhatsApp / a
+ * social page (Mohamed §6.1). The intake creates a candidate row in
+ * مرشحين_التعيين (52 legacy cols + the 5 V2 cols) with the girl and the ad
+ * as the source, plus a `girl_intake` funnel event and a notification row
+ * for the governorate's recruitment manager (built by funnel.ts).
+ *
+ * Phone comparison follows the existing duplicate-guard convention
+ * (digits only, ignore a leading zero / the +20 country code).
+ */
+
+import { defaultCandidateFields, type Candidate } from '@/lib/recruitment/types';
+import { candidateToRow } from '@/lib/recruitment/recruitmentSheetParser';
+import { CANDIDATE_V2_COLS } from './store';
+
+export const INTAKE_GOVERNORATES = ['الإسكندرية', 'القاهرة', 'المنصورة'] as const;
+
+export type IntakeInput = {
+  fullName: string;
+  phone: string;
+  governorate: string;
+  zone?: string;
+  adId?: string;
+  adTitle?: string;
+  notes?: string;
+};
+
+/** Digits only, drop an Egypt +20 prefix and one leading zero. */
+export function normalizePhoneForCompare(phone: string): string {
+  let digits = String(phone ?? '').replace(/\D/g, '');
+  if (digits.startsWith('20')) digits = digits.slice(2);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  return digits;
+}
+
+export function validateIntakeInput(input: IntakeInput): string[] {
+  const problems: string[] = [];
+  if (!String(input.fullName ?? '').trim()) {
+    problems.push('اسم المتقدم مطلوب');
+  }
+  const phone = String(input.phone ?? '').trim();
+  if (!phone) {
+    problems.push('رقم تليفون المتقدم مطلوب');
+  } else if (normalizePhoneForCompare(phone).length < 10) {
+    problems.push('رقم التليفون غير صحيح — لازم 10 أرقام على الأقل');
+  }
+  if (!String(input.governorate ?? '').trim()) {
+    problems.push('المحافظة مطلوبة');
+  }
+  return problems;
+}
+
+export function generateCandidateId(): string {
+  return `c_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+}
+
+export type IntakeCandidateResult = {
+  candidate: Candidate & { id: string };
+  /** Full 57-column row for مرشحين_التعيين (52 legacy + 5 V2). */
+  row57: string[];
+};
+
+/**
+ * Build the candidate + its 57-column row from a validated intake.
+ * The girl is recorded as the source (sourceGirl = her user id) and the ad
+ * as sourceAdId; jobAd carries the ad title for the existing pipeline.
+ */
+export function buildIntakeCandidate(
+  input: IntakeInput,
+  createdByUserId: string,
+  candidateId: string
+): IntakeCandidateResult {
+  const fields = defaultCandidateFields(
+    {
+      fullName: String(input.fullName ?? '').trim(),
+      phone: String(input.phone ?? '').trim(),
+      jobAd: String(input.adTitle ?? '').trim() || String(input.adId ?? '').trim(),
+      governorate: String(input.governorate ?? '').trim(),
+      zone: String(input.zone ?? '').trim(),
+      notes: String(input.notes ?? '').trim(),
+      dataSource: 'direct',
+    },
+    createdByUserId
+  );
+  const candidate = { ...fields, id: candidateId } as Candidate & { id: string };
+  const row52 = candidateToRow(candidate);
+  const row57 = [...row52];
+  while (row57.length < 57) row57.push('');
+  row57[CANDIDATE_V2_COLS.sourceGirl] = createdByUserId;
+  row57[CANDIDATE_V2_COLS.sourceAdId] = String(input.adId ?? '').trim();
+  row57[CANDIDATE_V2_COLS.appointmentDate] = '';
+  row57[CANDIDATE_V2_COLS.appointmentStatus] = '';
+  row57[CANDIDATE_V2_COLS.papersStatus] = 'incomplete';
+  return { candidate, row57 };
+}
+
+/** True when this phone matches an existing candidate's phone (duplicate guard). */
+export function isDuplicatePhone(phone: string, existingPhones: readonly string[]): boolean {
+  const want = normalizePhoneForCompare(phone);
+  if (!want) return false;
+  return existingPhones.some((p) => normalizePhoneForCompare(p) === want);
+}

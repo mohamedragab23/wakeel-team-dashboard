@@ -5,10 +5,24 @@ export const ZONE_OPTIONS = [
   'Heliopolis',
   'Mansoura',
   'Nasr city',
-  'Tagammaa golden square',
+  'Tagammoa golden square',
 ] as const;
 
 export type ZoneOption = (typeof ZONE_OPTIONS)[number];
+
+/**
+ * Old spellings still present in sheet data, canonicalized to the
+ * spelling Mohamed confirmed (Tagammoa, single m). The supervisors sheet
+ * and old admin rows contain both 'Tagammaa' and 'Tagammoa'.
+ */
+export const ZONE_ALIASES: Record<string, ZoneOption> = {
+  'Tagammaa golden square': 'Tagammoa golden square',
+};
+
+export function canonicalZoneName(v: unknown): string {
+  const s = String(v ?? '').trim();
+  return ZONE_ALIASES[s] ?? s;
+}
 
 export function isAllowedZone(v: unknown): v is ZoneOption {
   const s = String(v ?? '').trim();
@@ -16,8 +30,48 @@ export function isAllowedZone(v: unknown): v is ZoneOption {
 }
 
 /**
+ * محافظات التعيينات (نفس قيم INTAKE_GOVERNORATES في lib/recruitmentV2/intake.ts).
+ * مدير التعيينات يغطي محافظة واحدة، والمحافظة تُكتب عربي في عمود dataZone
+ * بشيت Admins — فلازم الـ parser يحتفظ بيها، مش يرميها لأنها مش من زونات
+ * الإنجليزي بتاعة نطاق الأدمن. ZONE_OPTIONS نفسها ماتتغيرش (فلتر الشفتات
+ * القديم بيلف عليها وبيعامل أي قيمة زيادة كمنطقة قاهرة).
+ */
+export const RECRUITMENT_GOVERNORATES = [
+  'الإسكندرية',
+  'القاهرة',
+  'المنصورة',
+] as const;
+
+/** نفس تطبيع الحروف العربي المستخدم في lib/recruitmentV2/roles.ts. */
+function normalizeGovernorateKey(v: unknown): string {
+  return String(v ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .toLowerCase();
+}
+
+export function canonicalRecruitmentGovernorate(v: unknown): string | null {
+  const key = normalizeGovernorateKey(v);
+  if (!key) return null;
+  for (const g of RECRUITMENT_GOVERNORATES) {
+    if (normalizeGovernorateKey(g) === key) return g;
+  }
+  return null;
+}
+
+export function isRecruitmentGovernorate(v: unknown): boolean {
+  return canonicalRecruitmentGovernorate(v) !== null;
+}
+
+/**
  * Parses admin scope cell: one zone, or several separated by | ; newline or comma.
  * Stored canonically as pipe-separated allowed zones only.
+ * (Also keeps the 3 Arabic recruitment governorates, canonically spelled,
+ * so a recruitment manager's dataZone survives parsing and matches the
+ * intake governorate. ZONE_OPTIONS itself is unchanged.)
  */
 export function parseAdminAllowedZonesList(v: unknown): ZoneOption[] {
   if (Array.isArray(v)) {
@@ -45,9 +99,21 @@ export function parseAdminAllowedZonesList(v: unknown): ZoneOption[] {
   const out: ZoneOption[] = [];
   const seen = new Set<string>();
   for (const t of tokens) {
-    if (!isAllowedZone(t) || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t);
+    // Old spelling → canonical (Tagammaa → Tagammoa).
+    const z = canonicalZoneName(t);
+    // محافظة تعيينات عربي → تتخزن بالشكل الرسمي (الإسكندرية مش الاسكندرية).
+    const gov = canonicalRecruitmentGovernorate(z);
+    if (gov) {
+      if (seen.has(gov)) continue;
+      seen.add(gov);
+      // القيمة عربي مش ZoneOption إنجليزي، لكن الـ type بيتعامل مع dataZone
+      // كسلسلة نصية في كل المستهلكين؛ الـ cast هنا مقصود وموثّق.
+      out.push(gov as ZoneOption);
+      continue;
+    }
+    if (!isAllowedZone(z) || seen.has(z)) continue;
+    seen.add(z);
+    out.push(z as ZoneOption);
   }
   return out;
 }

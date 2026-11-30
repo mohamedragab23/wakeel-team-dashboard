@@ -313,7 +313,9 @@ export function filterEmployeesWakeel3Cities(employees: LegacyEmployeeRow[]): Le
       if (pk.length >= 4) cairoAreaFragments.add(pk);
     }
   }
-  for (const extra of ['cairo', 'giza']) {
+  // 'tagammaa' = the old spelling of Tagammoa golden square, still present
+  // in sheet data; ZONE_OPTIONS now carries the confirmed 'Tagammoa'.
+  for (const extra of ['cairo', 'giza', 'tagammaa']) {
     cairoAreaFragments.add(extra);
   }
 

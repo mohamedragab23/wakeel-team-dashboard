@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
     }
 
     let result;
-    if (role === 'admin' || role === 'recruitment_manager') {
+    if (role === 'admin' || role === 'recruitment_manager' || role === 'advertising_girl') {
       result = await authenticateAdmin(code, password);
       if (
         result.success &&
@@ -52,6 +52,20 @@ export async function POST(request: NextRequest) {
       }
       if (
         result.success &&
+        role === 'advertising_girl' &&
+        result.role !== 'advertising_girl'
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'هذا الحساب ليس مسجلاً كفتاة إعلانات. في شيت Admins ضع advertising_girl في عمود الصلاحيات.',
+          },
+          { status: 401 }
+        );
+      }
+      if (
+        result.success &&
         role === 'admin' &&
         result.role === 'recruitment_manager'
       ) {
@@ -59,6 +73,19 @@ export async function POST(request: NextRequest) {
           {
             success: false,
             error: 'هذا الحساب مخصص لمسؤول التعيينات. اختر نوع المستخدم «مسؤول التعيينات».',
+          },
+          { status: 401 }
+        );
+      }
+      if (
+        result.success &&
+        role === 'admin' &&
+        result.role === 'advertising_girl'
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'هذا الحساب مخصص لفتاة إعلانات. اختر نوع المستخدم «فتاة إعلانات».',
           },
           { status: 401 }
         );

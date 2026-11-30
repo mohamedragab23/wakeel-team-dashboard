@@ -8,10 +8,16 @@ import { getStoredUser } from '@/lib/clientSession';
 const NEW_WORKFLOW_LINKS = [
   { href: '/recruitment', label: 'لوحة التعيين' },
   { href: '/recruitment/candidates', label: 'جميع المتقدمين' },
+  { href: '/recruitment/v2-funnel', label: 'لوحة الفانل' },
+  { href: '/recruitment/v2-contacts', label: 'متابعة إدخالات البنات' },
+  { href: '/recruitment/v2-lectures', label: 'المحاضرات والتفعيل' },
+  { href: '/recruitment/v2-pickup', label: 'جاهز للاستلام' },
+  { href: '/recruitment/v2-distribution', label: 'توزيع المفعَّلين' },
+  { href: '/recruitment/v2-reactivation', label: 'إعادة التفعيل' },
 ];
 
 const LEGACY_ADMIN_LINKS = [
-  { href: '/recruitment/archive', label: 'إعادة التفعيل' },
+  { href: '/recruitment/archive', label: 'أرشيف إعادة التفعيل (قديم)' },
   { href: '/recruitment/bulk-import', label: 'الرفع المجمع' },
 ];
 
