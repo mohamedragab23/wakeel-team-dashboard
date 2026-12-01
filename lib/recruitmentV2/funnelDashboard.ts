@@ -80,7 +80,9 @@ const COL = {
   lectureAttendance: 8,
   activationStatus: 10,
   equipmentStatus: 12,
+  vehicleType: 22,
   governorate: 24,
+  vehiclePlan: 57,
   finalAssignedSupervisorCode: 36,
   sourceGirl: 52,
   sourceAdId: 53,
@@ -343,7 +345,11 @@ export function buildFunnelDashboard(input: {
       activationStatus: cell(row, COL.activationStatus),
       equipmentStatus: cell(row, COL.equipmentStatus),
       finalAssignedSupervisorCode: cell(row, COL.finalAssignedSupervisorCode),
-      papersDone: papersComplete(buildChecklistFromDocs(docs)),
+      papersDone: papersComplete(
+        buildChecklistFromDocs(docs),
+        cell(row, COL.vehicleType),
+        cell(row, COL.vehiclePlan)
+      ),
     });
   }
 

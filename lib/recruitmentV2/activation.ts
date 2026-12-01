@@ -85,6 +85,37 @@ export function riderCodeError(riderCode: string): string | null {
   return null;
 }
 
+/**
+ * P2-13 — why a V2 activation did NOT happen, persisted on the candidate
+ * (activationNotActivatedReason, col 50) so the reason is visible later
+ * on the lectures page instead of living only in an error toast.
+ * Kinds: the lecture was never attended; the rider was not found in the
+ * Talabat import tab (or the import could not be read); any other
+ * validation failure (Friday lecture, activation date ≠ lecture + 1,
+ * invalid code). `detail` is the underlying error text when there is
+ * one — it is stored verbatim for the import/validation kinds so the
+ * exact cause survives.
+ */
+export type ActivationFailureKind = 'not_attended' | 'import_not_found' | 'validation';
+
+export function buildNotActivatedReason(
+  kind: ActivationFailureKind,
+  detail: string
+): string {
+  const d = String(detail ?? '').trim();
+  switch (kind) {
+    case 'not_attended':
+      return 'لم يتم التفعيل — لم يُؤكَّد حضور المحاضرة بعد';
+    case 'import_not_found':
+      return (
+        d ||
+        'لم يتم التفعيل — الطيار غير موجود في تاب الاستيراد «الطيارين_المفعلين_طلبات»'
+      );
+    case 'validation':
+      return d || 'لم يتم التفعيل — راجع شروط التفعيل (المحاضرة + يوم، والكود من تاب الاستيراد)';
+  }
+}
+
 export type ActivationStatus = 'pending_import' | 'confirmed';
 
 export type ActivationRecord = {

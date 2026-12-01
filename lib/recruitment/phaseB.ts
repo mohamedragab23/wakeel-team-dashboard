@@ -2,6 +2,7 @@
  * SRS-014 Phase B — pure validation / pipeline helpers (flag-aware callers).
  */
 import { isRiderCode, normalizeRiderCodeForPerformance } from '@/lib/riderCodeUtils';
+import { activationDateError, lectureDateError } from '@/lib/recruitmentV2/activation';
 import {
   CONTACT_RELATIONSHIP_VALUES,
   type Candidate,
@@ -95,7 +96,12 @@ export function validateLectureAttendancePatch(
     return null;
   }
 
-  const isAbsent = nextAttendance === 'لم يحضر' || nextAttendance === 'غائب';
+  // P2-11 — 'لن يحضر أبداً' is an absence too: a written reason is
+  // required, same as 'لم يحضر' / 'غائب'.
+  const isAbsent =
+    nextAttendance === 'لم يحضر' ||
+    nextAttendance === 'غائب' ||
+    nextAttendance === 'لن يحضر أبداً';
   if (isAbsent) {
     const reason = String(patch.lectureAbsenceReason ?? existing.lectureAbsenceReason ?? '').trim();
     if (!reason) {
@@ -106,6 +112,25 @@ export function validateLectureAttendancePatch(
   return null;
 }
 
+/**
+ * P0-2 — legacy activation bypass closed (2026-12-01 audit): activation via
+ * the legacy PUT may only happen under the V2 rules — the same rules the V2
+ * lectures page enforces (lib/recruitmentV2/activation.ts):
+ * (a) lecture attendance is confirmed ('حضر' + a lecture date),
+ * (b) activation date = lecture date + 1 day (no Mohamed-exception channel
+ *     exists on the legacy PUT — an exception goes through the V2
+ *     activation route only),
+ * (c) the lecture date is not a Friday (no lectures on Friday; note this is
+ *     the LECTURE date — a Thursday lecture legitimately activates on a
+ *     Friday, exactly as the V2 route allows),
+ * (d) the papers gate + (e) the import-tab rider-code match are async
+ *     sheet reads and live in validateRecruitmentV2Activation
+ *     (lib/recruitment/recruitmentV2.ts), which the PUT route calls when
+ *     V2 is ON.
+ * The hand-written rider code / manual activation date are also removed
+ * from the legacy UI; this validator is the server-side backstop for any
+ * direct API call.
+ */
 export function validateActivationPatch(
   existing: Candidate,
   patch: Partial<Candidate>
@@ -129,10 +154,31 @@ export function validateActivationPatch(
   if (becomingActivated || becomingConfirmedActivated) {
     const codeErr = validateRiderCodeForActivation(patch.riderCode ?? existing.riderCode);
     if (codeErr) return codeErr;
-    const date = String(patch.activationDate ?? existing.activationDate ?? '').trim();
-    if (!date) {
+    // (a) Lecture attendance must be confirmed — attendance 'حضر' plus a
+    // recorded lecture date. A bare lectureConfirmed='مؤكد' without an
+    // attended lecture does NOT count (V2 activation route rule).
+    const nextAttendance = patch.lectureAttendance ?? existing.lectureAttendance;
+    const lectureDate = String(patch.lectureDate ?? existing.lectureDate ?? '').trim();
+    if (nextAttendance !== 'حضر' || !lectureDate) {
+      return 'لا يمكن التفعيل قبل تأكيد حضور المحاضرة';
+    }
+    // (c) No lecture on Friday + lecture date must be a real calendar date.
+    const lectureErr = lectureDateError(lectureDate);
+    if (lectureErr) return lectureErr;
+    // (b) Activation date is required and must be lecture date + 1 day.
+    const activationDate = String(
+      patch.activationDate ?? existing.activationDate ?? ''
+    ).trim();
+    if (!activationDate) {
       return 'تاريخ التفعيل مطلوب عند التفعيل';
     }
+    const dateErr = activationDateError({
+      lectureDateIso: lectureDate,
+      activationDateIso: activationDate,
+      exception: null,
+      mohamedUserId: '',
+    });
+    if (dateErr) return dateErr;
   }
 
   if (becomingRejected || (activationTouched && nextStatus === 'مرفوض')) {
@@ -143,6 +189,22 @@ export function validateActivationPatch(
   }
 
   return null;
+}
+
+/**
+ * P0-3 — True when the patch newly assigns (or re-assigns) a final Ops
+ * supervisor: a non-empty finalAssignedSupervisorCode that differs from
+ * the one already on the candidate. A re-save that re-sends the same
+ * supervisor is NOT a new assignment (no المناديب write).
+ */
+export function isNewFinalAssignment(
+  existing: Candidate,
+  patch: Partial<Candidate>
+): boolean {
+  if (patch.finalAssignedSupervisorCode === undefined) return false;
+  const next = String(patch.finalAssignedSupervisorCode ?? '').trim();
+  const prev = String(existing.finalAssignedSupervisorCode ?? '').trim();
+  return next !== '' && next !== prev;
 }
 
 /** Equipment handover YES/NO with date/reason — recruitment onboarding only. */
@@ -174,8 +236,17 @@ export function validateEquipmentHandoverPatch(
 export function deriveRecruitmentPipelineStage(c: Candidate): RecruitmentPipelineStage {
   const activated = c.activationStatus === 'مفعل - تم القبول' || c.activationConfirmed === 'مؤكد';
   const notActivated = c.activationStatus === 'مرفوض';
+  // P2-11 — won't attend at all: terminal lecture state, with a reason in
+  // lectureAbsenceReason. Checked before the generic absent branches so a
+  // won't-attend rider is never shown as merely awaiting a lecture.
+  if (!activated && !notActivated && c.lectureAttendance === 'لن يحضر أبداً') {
+    return 'will_not_attend';
+  }
   const attended = c.lectureAttendance === 'حضر' || c.lectureConfirmed === 'مؤكد';
-  const absent = c.lectureAttendance === 'لم يحضر' || c.lectureAttendance === 'غائب';
+  const absent =
+    c.lectureAttendance === 'لم يحضر' ||
+    c.lectureAttendance === 'غائب' ||
+    c.lectureAttendance === 'لن يحضر أبداً';
   const planned = Boolean(c.lecturePlannedDate.trim());
   const today = new Date().toISOString().slice(0, 10);
   const lectureDue = planned && c.lecturePlannedDate <= today;
@@ -204,6 +275,7 @@ export const PIPELINE_STAGE_LABELS_AR: Record<RecruitmentPipelineStage, string> 
   awaiting_lecture: 'مستني المحاضرة',
   absent: 'غاب — يحتاج تأكيد أو إعادة محاضرة',
   rescheduled: 'محاضرة معاد جدولتها',
+  will_not_attend: 'لن يحضر المحاضرة أبداً',
   attended_awaiting_activation: 'حضر — مستني التفعيل وكود المندوب',
   activated: 'اكتمل التعيين',
   not_activated: 'مرفوض / غير مفعّل',

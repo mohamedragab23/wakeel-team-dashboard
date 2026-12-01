@@ -44,6 +44,13 @@ export type AdminPricingSnapshot = {
   tshirtPiasters: number;
   tshirtsCount: number;
   securityInquiryPiasters: number;
+  /**
+   * Jacket unit price (piasters) — from the Admin sheet's jacket column.
+   * ABSENT when unknown (the defaults snapshot has no jacket price:
+   * Mohamed never confirmed one). A delivery with jacketCount > 0 and
+   * no jacket price here fails closed in priceBreakdown — see P1-8.
+   */
+  jacketPiasters?: number;
   source: PricingSource;
   /** When the snapshot was captured (ISO), for admin-sheet snapshots. */
   capturedAtIso?: string;
@@ -73,6 +80,9 @@ export function resolvePricingSnapshot(snapshot: AdminPricingSnapshot | undefine
   if (!Number.isInteger(s.tshirtsCount) || s.tshirtsCount < 1) {
     throw new EquipmentV2Error('pricing snapshot tshirtsCount must be an integer >= 1');
   }
+  if (s.jacketPiasters !== undefined && (!Number.isInteger(s.jacketPiasters) || s.jacketPiasters < 0)) {
+    throw new EquipmentV2Error('pricing snapshot jacketPiasters must be a non-negative integer');
+  }
   if (s.source !== 'admin-sheet' && s.source !== 'defaults') {
     throw new EquipmentV2Error('pricing snapshot source must be "admin-sheet" or "defaults"');
   }
@@ -96,12 +106,31 @@ export type PriceBreakdownInput = {
    */
   isFreeTalabatReplacement?: boolean;
   deliveryKind?: DeliveryKind;
+  /**
+   * Delivered quantities (P1-8). Defaults are the fixed package Mohamed
+   * confirmed: 1 bag + 2 t-shirts, no jackets. The liability is priced
+   * PER ITEM from these counts: bagCount x bag price + tshirtCount x
+   * t-shirt price + jacketCount x jacket price + security inquiry
+   * (0 when securityPaidUpfront). containerKind ('bag' | 'box') records
+   * whether the bag is a pouch or a box — same 530 EGP price either way.
+   */
+  bagCount?: number;
+  containerKind?: 'bag' | 'box';
+  tshirtCount?: number;
+  jacketCount?: number;
 };
 
 export type PriceBreakdown = {
   bagPiasters: number;
+  /** Number of bags/pouches (or boxes) priced. */
+  bagCount: number;
+  /** Whether the bag is a pouch ('bag') or a box ('box') — same price. */
+  containerKind: 'bag' | 'box';
   tshirtsPiasters: number;
   tshirtsCount: number;
+  /** Jacket cost (0 when jacketCount is 0). */
+  jacketPiasters: number;
+  jacketCount: number;
   securityInquiryPiasters: number;
   /** Amount the rider still owes after any cash paid upfront (the liability). */
   totalPiasters: number;
@@ -144,12 +173,36 @@ export function priceBreakdown(
   }
   const snapshot = resolvePricingSnapshot(pricing);
   const isFree = input.isFreeTalabatReplacement === true;
+  // Quantities (P1-8): defaults are the fixed package (1 bag + 2
+  // t-shirts, no jackets). Counts must be whole items, never negative.
+  const bagCount = input.bagCount ?? 1;
+  const tshirtCount = input.tshirtCount ?? snapshot.tshirtsCount;
+  const jacketCount = input.jacketCount ?? 0;
+  const containerKind = input.containerKind ?? 'bag';
+  for (const [field, value] of [
+    ['bagCount', bagCount],
+    ['tshirtCount', tshirtCount],
+    ['jacketCount', jacketCount],
+  ] as const) {
+    if (!Number.isInteger(value) || value < 0) {
+      throw new EquipmentV2Error(`${field} must be a non-negative integer`);
+    }
+  }
+  if (containerKind !== 'bag' && containerKind !== 'box') {
+    throw new EquipmentV2Error('containerKind must be "bag" or "box"');
+  }
   if (isFree) {
     // Free bag replacement is done at Talabat itself — zero liability here.
+    // Quantities are still recorded (they describe what Talabat replaced),
+    // but nothing is priced.
     return {
       bagPiasters: 0,
+      bagCount,
+      containerKind,
       tshirtsPiasters: 0,
-      tshirtsCount: 0,
+      tshirtsCount: tshirtCount,
+      jacketPiasters: 0,
+      jacketCount,
       securityInquiryPiasters: 0,
       totalPiasters: 0,
       securityPaidUpfront: false,
@@ -158,21 +211,44 @@ export function priceBreakdown(
       pricingSnapshot: snapshot,
     };
   }
-  const tshirtsPiasters = snapshot.tshirtPiasters * snapshot.tshirtsCount;
+  if (bagCount + tshirtCount + jacketCount < 1) {
+    throw new EquipmentV2Error('التسليم لازم يشمل صنف واحد على الأقل (شنطة أو تيشيرت أو جاكيت)');
+  }
+  // Jackets have no Mohamed-confirmed price: the only jacket price is
+  // the Admin sheet's jacket column (see parseAdminPricingRows). With no
+  // price known, fail closed instead of silently pricing jackets at 0.
+  if (jacketCount > 0 && snapshot.jacketPiasters === undefined) {
+    throw new EquipmentV2Error(
+      'سعر الجاكيت غير محدد في شيت أسعار المعدات — حدّد سعر الجاكيت في شيت الأسعار قبل تسليم جواكت',
+    );
+  }
+  const bagPiasters = snapshot.bagPiasters * bagCount;
+  const tshirtsPiasters = snapshot.tshirtPiasters * tshirtCount;
+  const jacketPiasters = (snapshot.jacketPiasters ?? 0) * jacketCount;
   const securityPiasters = input.securityPaidUpfront ? 0 : snapshot.securityInquiryPiasters;
-  const total = snapshot.bagPiasters + tshirtsPiasters + securityPiasters;
-  if (snapshot.source === 'defaults' &&
+  const total = bagPiasters + tshirtsPiasters + jacketPiasters + securityPiasters;
+  const isDefaultPackage =
+    bagCount === 1 && tshirtCount === snapshot.tshirtsCount && jacketCount === 0;
+  if (snapshot.source === 'defaults' && isDefaultPackage &&
     total !== FULL_LIABILITY_PIASTERS && total !== LIABILITY_AFTER_SECURITY_PAID_PIASTERS) {
-    // Defensive: with the confirmed default prices the total can only be 800 or 900 EGP.
+    // Defensive: with the confirmed default prices the default package
+    // can only total 800 or 900 EGP.
     throw new EquipmentV2Error(`unexpected liability total ${total} piasters (expected 80000 or 90000)`);
   }
   if (total <= 0) {
     throw new EquipmentV2Error('liability total must be positive');
   }
+  if (total % PIASTERS_PER_EGP !== 0) {
+    throw new EquipmentV2Error('liability total must be a whole number of EGP (the Talabat sheet takes whole EGP only)');
+  }
   return {
-    bagPiasters: snapshot.bagPiasters,
+    bagPiasters,
+    bagCount,
+    containerKind,
     tshirtsPiasters,
-    tshirtsCount: snapshot.tshirtsCount,
+    tshirtsCount: tshirtCount,
+    jacketPiasters,
+    jacketCount,
     securityInquiryPiasters: securityPiasters,
     totalPiasters: total,
     securityPaidUpfront: input.securityPaidUpfront,

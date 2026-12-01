@@ -27,6 +27,7 @@
  */
 
 import { EquipmentV2Error, type AdminPricingSnapshot, DEFAULT_PRICING_SNAPSHOT } from './pricing';
+import { riderCodesMatch } from '@/lib/riderCodeUtils';
 import type { EquipmentLiability } from './liability';
 import type { SupervisorDeclaration } from './declarations';
 import type { AuditEntry } from './auditLog';
@@ -482,7 +483,9 @@ export type RosterRider = {
   supervisorCode: string;
 };
 
-/** Parse the المناديب roster: col 0 rider code, 1 name, 2 region, 3 supervisor code. */
+/**
+ * Parse the المناديب roster: col 0 rider code, 1 name, 2 region, 3 supervisor code.
+ */
 export function parseRosterRows(rows: unknown[][]): RosterRider[] {
   const out: RosterRider[] = [];
   for (let i = 1; i < rows.length; i++) {
@@ -502,6 +505,30 @@ export function parseRosterRows(rows: unknown[][]): RosterRider[] {
 export function ridersForSupervisor(roster: RosterRider[], supervisorCode: string): RosterRider[] {
   const want = String(supervisorCode ?? '').trim().toUpperCase();
   return roster.filter((r) => r.supervisorCode.trim().toUpperCase() === want);
+}
+
+/**
+ * P1-9 — distribution gate for equipment delivery: a rider is
+ * distributed when he has a المناديب row with a non-empty supervisor
+ * code. The distribution route creates/updates exactly that row, so
+ * the roster IS the distribution record. A rider with no row, or a row
+ * with no supervisor, must not receive equipment yet.
+ */
+export function findRosterRider(
+  roster: readonly RosterRider[],
+  riderCode: string,
+): RosterRider | null {
+  const want = String(riderCode ?? '').trim();
+  if (!want) return null;
+  return roster.find((r) => riderCodesMatch(String(r.code ?? ''), want)) ?? null;
+}
+
+export function isRiderDistributed(
+  roster: readonly RosterRider[],
+  riderCode: string,
+): boolean {
+  const rider = findRosterRider(roster, riderCode);
+  return rider !== null && String(rider.supervisorCode ?? '').trim() !== '';
 }
 
 export async function readRosterRows(): Promise<unknown[][]> {
@@ -573,6 +600,7 @@ export function parseAdminPricingRows(
   const moto = num(rows[1][0]);
   const bike = num(rows[1][1]);
   const tshirt = num(rows[1][2]);
+  const jacket = num(rows[1][3]);
   const security = num(rows[1][5]);
   if (moto === null || bike === null || tshirt === null || security === null) return null;
   if (moto !== bike) {
@@ -588,6 +616,10 @@ export function parseAdminPricingRows(
       tshirtPiasters: Math.round(tshirt * 100),
       tshirtsCount: 2,
       securityInquiryPiasters: Math.round(security * 100),
+      // Jacket price (P1-8): the Admin sheet's jacket column. Absent
+      // when the cell is empty — then jacket deliveries fail closed
+      // in priceBreakdown until the price is set here.
+      ...(jacket === null ? {} : { jacketPiasters: Math.round(jacket * 100) }),
       source: 'admin-sheet',
       capturedAtIso: new Date().toISOString(),
     },

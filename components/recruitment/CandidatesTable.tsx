@@ -230,7 +230,7 @@ export default function CandidatesTable({ mode }: { mode: Mode }) {
     id: string,
     patch: Partial<Candidate>,
     failMessage: string
-  ): Promise<boolean> => {
+  ): Promise<Record<string, any> | null> => {
     const res = await authFetch(`/api/recruitment/candidates/${id}`, {
       method: 'PUT',
       headers: {
@@ -239,11 +239,10 @@ export default function CandidatesTable({ mode }: { mode: Mode }) {
     const json = await res.json();
     if (json.success) {
       invalidate();
-      showToast('success', 'تم حفظ التحديث بنجاح');
-      return true;
+      return json;
     }
     showToast('error', json.error || failMessage);
-    return false;
+    return null;
   };
 
   const quickAssignFinalSupervisor = async (candidate: Candidate) => {
@@ -286,7 +285,14 @@ export default function CandidatesTable({ mode }: { mode: Mode }) {
     setAssigningId(null);
     if (saved) {
       setRowAssignDraft((prev) => ({ ...prev, [candidate.id]: chosen }));
-      showToast('success', 'تم تنفيذ الإسناد الفوري بنجاح');
+      // P0-3: the PUT upserts the المناديب row (same as v2-distribution);
+      // confirm it so an assignment is never silent about the rider row.
+      showToast(
+        'success',
+        saved.riderRow
+          ? 'تم تنفيذ الإسناد الفوري بنجاح — وتم تحديث ورقة المناديب'
+          : 'تم تنفيذ الإسناد الفوري بنجاح'
+      );
     }
   };
 

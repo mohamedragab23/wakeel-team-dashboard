@@ -27,7 +27,13 @@ import {
   type DeliveryInput,
 } from '@/lib/equipmentV2/deliveryRecording';
 import { uploadDeliveryPhoto } from '@/lib/equipmentV2/drivePhotos';
-import { getV2Store } from '@/lib/equipmentV2/sheetsStoreV2';
+import {
+  getV2Store,
+  isRiderDistributed,
+  parseRosterRows,
+  readRosterRows,
+  resolveV2PricingSnapshot,
+} from '@/lib/equipmentV2/sheetsStoreV2';
 import { appendAuditEntry } from '@/lib/equipmentV2/auditLog';
 import { actorFromDecoded } from '@/lib/equipmentV2/config';
 
@@ -36,6 +42,14 @@ export const dynamic = 'force-dynamic';
 function parseBool(v: FormDataEntryValue | null): boolean {
   const s = String(v ?? '').trim().toLowerCase();
   return s === 'true' || s === '1' || s === 'on';
+}
+
+/** Optional whole-number form field: '' / missing → undefined (default applies). */
+function parseCount(v: FormDataEntryValue | null): number | undefined {
+  const s = String(v ?? '').trim();
+  if (!s) return undefined;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
 }
 
 export async function POST(request: NextRequest) {
@@ -59,6 +73,29 @@ export async function POST(request: NextRequest) {
     let photoDriveFileName: string | null = null;
     const deliveryId = `v2-del-${randomUUID()}`;
     const riderCode = String(form.get('riderCode') ?? '').trim();
+
+    // P1-9 (order enforcement): no delivery — paid or free — for a rider
+    // who has not been distributed yet. The المناديب roster is the
+    // distribution record: the rider needs a row with a supervisor.
+    // Checked BEFORE the photo upload, so a rejected delivery leaves no
+    // orphan photo on Drive. A roster read failure fails closed (503).
+    if (riderCode) {
+      let roster;
+      try {
+        roster = parseRosterRows(await readRosterRows());
+      } catch {
+        return NextResponse.json(
+          { success: false, error: 'تعذر التحقق من توزيع الطيار (ورقة المناديب غير متاحة) — حاول مرة أخرى' },
+          { status: 503 },
+        );
+      }
+      if (!isRiderDistributed(roster, riderCode)) {
+        return NextResponse.json(
+          { success: false, error: `الطيار (كود ${riderCode}) لم يتم توزيعه على مشرف بعد — وزّع الطيار أولاً من شاشة التوزيع قبل تسجيل تسليم المعدات` },
+          { status: 400 },
+        );
+      }
+    }
 
     if (photo instanceof File && photo.size > 0) {
       const buffer = Buffer.from(await photo.arrayBuffer());
@@ -86,10 +123,20 @@ export async function POST(request: NextRequest) {
       activationDateIso: String(form.get('activationDateIso') ?? '').trim(),
       photoDriveFileId,
       photoDriveFileName,
+      // Quantities (P1-8): missing fields keep the fixed-package defaults
+      // (1 bag + 2 t-shirts, no jackets); 'box' means the bag is a box.
+      bagCount: parseCount(form.get('bagCount')),
+      containerKind: (String(form.get('containerKind') ?? '').trim() || undefined) as DeliveryInput['containerKind'],
+      tshirtCount: parseCount(form.get('tshirtCount')),
+      jacketCount: parseCount(form.get('jacketCount')),
     };
 
     const recorder = actorFromDecoded(decoded);
-    const record = buildDeliveryRecord(input, recorder, deliveryId);
+    // Resolve the Admin pricing snapshot at recording time too, so a
+    // jacket delivery is priced from the Admin jacket price here (the
+    // approve route re-resolves it before opening the liability).
+    const pricing = await resolveV2PricingSnapshot();
+    const record = buildDeliveryRecord(input, recorder, deliveryId, undefined, pricing);
 
     const store = getV2Store();
     await store.appendDelivery(record);

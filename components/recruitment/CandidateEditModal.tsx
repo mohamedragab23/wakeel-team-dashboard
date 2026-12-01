@@ -44,6 +44,8 @@ export default function CandidateEditModal({ candidate, open, onClose, onSaved }
     enabled: open,
   });
   const v2Enabled = Boolean(capability.data?.recruitmentV2Enabled);
+  const isActivated =
+    form.activationStatus === 'مفعل - تم القبول' || form.activationConfirmed === 'مؤكد';
 
   useEffect(() => {
     if (candidate) setForm({ ...candidate });
@@ -384,62 +386,50 @@ export default function CandidateEditModal({ candidate, open, onClose, onSaved }
               </p>
             )}
           </Field>
-          <Field label="حالة التفعيل">
-            <select
-              className={inputClass}
-              value={form.activationStatus ?? ''}
-              onChange={(e) =>
-                setForm({ ...form, activationStatus: e.target.value as Candidate['activationStatus'] })
-              }
-            >
-              {ACTIVATION_STATUS_VALUES.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {v2Enabled &&
-            (form.activationStatus === 'غير مفعل' || form.activationStatus === 'مرفوض') && (
-              <Field label="سبب عدم التفعيل" className="md:col-span-2">
-                <textarea
-                  className={inputClass + ' min-h-[72px]'}
-                  value={form.activationNotActivatedReason ?? ''}
-                  onChange={(e) => setForm({ ...form, activationNotActivatedReason: e.target.value })}
-                />
+          {/* P0-2: no manual activation here — activation happens only on the
+              V2 lectures page (code read from the import tab, activation =
+              lecture + 1). This modal only records a rejection; an
+              already-activated rider is shown read-only. */}
+          {isActivated ? (
+            <Field label="التفعيل" className="md:col-span-2">
+              <div className="rounded-lg border border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.03)] px-3 py-2 text-xs text-[rgba(234,240,255,0.75)] leading-relaxed">
+                مفعّل — كود المندوب: {form.riderCode || '—'} — تاريخ التفعيل:{' '}
+                {form.activationDate || '—'}
+              </div>
+            </Field>
+          ) : (
+            <>
+              <Field label="حالة التفعيل">
+                <select
+                  className={inputClass}
+                  value={form.activationStatus ?? ''}
+                  onChange={(e) =>
+                    setForm({ ...form, activationStatus: e.target.value as Candidate['activationStatus'] })
+                  }
+                >
+                  {ACTIVATION_STATUS_VALUES.filter((v) => v !== 'مفعل - تم القبول').map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
               </Field>
-            )}
-          <Field label="تاريخ التفعيل">
-            <input
-              type="date"
-              className={inputClass}
-              value={form.activationDate ?? ''}
-              onChange={(e) => setForm({ ...form, activationDate: e.target.value })}
-            />
-          </Field>
-          <Field label="كود المندوب">
-            <input
-              className={inputClass}
-              value={form.riderCode ?? ''}
-              onChange={(e) => setForm({ ...form, riderCode: e.target.value })}
-              placeholder="مطلوب عند التفعيل (V2)"
-            />
-          </Field>
-          <Field label="تأكيد التفعيل">
-            <select
-              className={inputClass}
-              value={form.activationConfirmed ?? 'غير مؤكد'}
-              onChange={(e) =>
-                setForm({ ...form, activationConfirmed: e.target.value as Candidate['activationConfirmed'] })
-              }
-            >
-              {CONFIRMATION_VALUES.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </Field>
+              {v2Enabled &&
+                (form.activationStatus === 'غير مفعل' || form.activationStatus === 'مرفوض') && (
+                  <Field label="سبب عدم التفعيل" className="md:col-span-2">
+                    <textarea
+                      className={inputClass + ' min-h-[72px]'}
+                      value={form.activationNotActivatedReason ?? ''}
+                      onChange={(e) => setForm({ ...form, activationNotActivatedReason: e.target.value })}
+                    />
+                  </Field>
+                )}
+              <div className="md:col-span-2 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200 leading-relaxed">
+                التفعيل يتم من صفحة المحاضرات (V2) فقط: بعد تأكيد حضور المحاضرة، يُقرأ كود
+                المندوب تلقائياً من تاب طلبات، ويكون تاريخ التفعيل اليوم التالي للمحاضرة.
+              </div>
+            </>
+          )}
           {form.activationConfirmed === 'مؤكد' ? (
             <>
               <Field label="استلام المعدات">

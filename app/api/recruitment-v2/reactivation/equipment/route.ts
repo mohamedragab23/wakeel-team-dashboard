@@ -13,7 +13,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { extractBearerToken } from '@/lib/requestAuth';
 import { verifyToken } from '@/lib/auth';
 import { assertRecruitmentApiAccess } from '@/lib/recruitment/recruitmentAuth';
-import { buildFunnelEvent } from '@/lib/recruitmentV2/funnel';
+import { getMohamedUserId } from '@/lib/recruitmentV2/config';
+import {
+  buildFunnelEvent,
+  buildPendingDistributionNotificationRow,
+  shouldNotifyReactivationPendingDistribution,
+} from '@/lib/recruitmentV2/funnel';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import { getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
 
@@ -82,6 +87,29 @@ export async function POST(request: NextRequest) {
           note: `إعادة صرف معدات للطيار المعاد تفعيله ${rec.fullName} (كود ${rec.riderCode})${note ? ` — ${note}` : ''}`,
         })
       );
+      // P2 follow-up — the reactivated rider only becomes
+      // pending-distribution HERE (equipment re-issued), so the
+      // activation-time admin notification never covered him. Notify
+      // Mohamed (same إشعارات_التعيين pattern as the activation route's
+      // P1-7 notification) exactly once, on the transition to re-issued
+      // and only while he still has no supervisor.
+      if (
+        shouldNotifyReactivationPendingDistribution({
+          equipmentReissued: reissued,
+          wasEquipmentReissued: rec.equipmentReissued,
+          distributedSupervisorCode: rec.distributedSupervisorCode,
+        })
+      ) {
+        await store.appendNotificationRow(
+          buildPendingDistributionNotificationRow({
+            candidateName: rec.fullName,
+            riderCode: rec.riderCode,
+            governorate: rec.governorate,
+            mohamedUserId: getMohamedUserId(),
+            createdAtIso: new Date().toISOString(),
+          })
+        );
+      }
     }
     return NextResponse.json({
       success: true,

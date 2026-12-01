@@ -69,12 +69,17 @@ describe('ACCEPTANCE A — RECRUITMENT_MANAGER', () => {
       String(validateLectureAttendancePatch(e, { lectureAttendance: 'لم يحضر' })),
       /سبب/
     );
+    // P0-2: activation now requires a confirmed attended lecture first,
+    // so this fixture carries one (Sun 2026-08-02) to reach the date check.
     assert.match(
       String(
-        validateActivationPatch(e, {
-          activationStatus: 'مفعل - تم القبول',
-          riderCode: '12345',
-        })
+        validateActivationPatch(
+          cand({ lectureAttendance: 'حضر', lectureDate: '2026-08-02' }),
+          {
+            activationStatus: 'مفعل - تم القبول',
+            riderCode: '12345',
+          }
+        )
       ),
       /تاريخ التفعيل/
     );

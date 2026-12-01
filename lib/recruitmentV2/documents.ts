@@ -18,9 +18,11 @@
 
 import { Readable } from 'node:stream';
 import { RecruitmentV2Error } from './errors';
-import { DOCUMENTS_FOLDER_ID } from './config';
+import { normalizeGovernorate } from './roles';
+import { getDocumentsFolderId } from './config';
 import { RECEIPT_AMANAH_KIND } from './config';
 import {
+  normalizeDocType,
   type PaperRef,
   type PaperType,
   type PapersChecklist,
@@ -93,7 +95,12 @@ export function docFromRow(row: unknown[]): CandidateDoc | null {
   return {
     docId,
     candidateId,
-    docType: docType as PaperType,
+    // Legacy 'id_card' / 'license' rows read as the front side (P1-6
+    // compat — see normalizeDocType in papers.ts). No header change:
+    // docType is stored as a plain value in مستندات_المرشحين_V2, so the
+    // new types ('social_media_papers', 'id_card_front', …) need no
+    // sheet change at all.
+    docType: normalizeDocType(docType),
     driveFileId: String(row[3] ?? '').trim(),
     driveFileName: String(row[4] ?? '').trim(),
     uploadedBy: String(row[5] ?? '').trim(),
@@ -102,6 +109,67 @@ export function docFromRow(row: unknown[]): CandidateDoc | null {
     dateIso: String(row[8] ?? '').trim(),
     familyContactsCount: countRaw === '' ? null : Number(countRaw),
   };
+}
+
+export type CandidateSearchMatch = {
+  candidateId: string;
+  fullName: string;
+  phone: string;
+  governorate: string;
+};
+
+/**
+ * Candidate-row columns in مرشحين_التعيين used by the documents search
+ * (same layout the documents route already reads: id 0, name 1, phone 2,
+ * governorate 24).
+ */
+const CANDIDATE_SEARCH_COLS = { candidateId: 0, fullName: 1, phone: 2, governorate: 24 } as const;
+
+/** Digits only, Arabic-Indic digits converted to Western — «٠١٠١» matches «0101». */
+export function normalizePhoneDigits(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/\D/g, '');
+}
+
+/**
+ * P2-14 — find candidates by name or phone for the documents page
+ * (the page used to accept only a pasted candidateId).
+ *
+ * - Name: case-insensitive substring, alef/hamza-insensitive (same
+ *   normalization as governorate comparison), so «احمد» finds «أحمد».
+ * - Phone: digit substring (spaces/dashes/Arabic digits ignored), at
+ *   least 4 digits — a 1–3 digit query would match nearly every phone.
+ * - Rows outside the caller's scope (governorate) are skipped via
+ *   `isInScope` — the route passes the same manager-scope rule the
+ *   candidateId lookup enforces, so a manager only ever sees his
+ *   governorate's candidates. Admin passes () => true.
+ * - A candidateId query is NOT matched here — the page keeps its
+ *   dedicated candidateId lookup for that.
+ */
+export function searchCandidatesForDocuments(
+  rows: readonly (readonly unknown[])[],
+  query: string,
+  isInScope: (governorate: string) => boolean
+): CandidateSearchMatch[] {
+  const q = String(query ?? '').trim();
+  if (!q) return [];
+  const qName = normalizeGovernorate(q);
+  const qDigits = normalizePhoneDigits(q);
+  const matches: CandidateSearchMatch[] = [];
+  for (const row of rows) {
+    const candidateId = String(row[CANDIDATE_SEARCH_COLS.candidateId] ?? '').trim();
+    if (!candidateId) continue;
+    const fullName = String(row[CANDIDATE_SEARCH_COLS.fullName] ?? '').trim();
+    const phone = String(row[CANDIDATE_SEARCH_COLS.phone] ?? '').trim();
+    const governorate = String(row[CANDIDATE_SEARCH_COLS.governorate] ?? '').trim();
+    if (!isInScope(governorate)) continue;
+    const nameHit = qName.length > 0 && normalizeGovernorate(fullName).includes(qName);
+    const phoneHit = qDigits.length >= 4 && normalizePhoneDigits(phone).includes(qDigits);
+    if (!nameHit && !phoneHit) continue;
+    matches.push({ candidateId, fullName, phone, governorate });
+  }
+  return matches;
 }
 
 export type UploadDocumentPhotoInput = {
@@ -186,7 +254,8 @@ export async function uploadDocumentPhoto(
   if (!candidateId) {
     throw new RecruitmentV2Error('معرّف المرشح مطلوب لرفع المستند');
   }
-  const folderId = String(input.folderId ?? '').trim() || DOCUMENTS_FOLDER_ID;
+  const folderId =
+    String(input.folderId ?? '').trim() || getDocumentsFolderId();
   const fileName = buildDocumentPhotoFileName(candidateId, input.docType, input.originalName);
   const client = driveClient ?? (await buildDriveClient());
   try {
@@ -218,14 +287,17 @@ export async function uploadDocumentPhoto(
  * Build a PapersChecklist from the candidate's stored document rows.
  * Receipts come from `receipt` docs (amount + date + photo); the insurance
  * declaration carries the family-contacts count recorded at upload time
- * (falling back to the live contacts count passed in).
+ * (falling back to the live contacts count passed in). Legacy 'id_card' /
+ * 'license' rows count as the front side (P1-6 compat); the back side is
+ * still required. Vehicle branching lives in missingPapers(), which the
+ * caller feeds with the candidate's vehicleType.
  */
 export function buildChecklistFromDocs(
   docs: readonly CandidateDoc[],
   familyContactsCount?: number
 ): PapersChecklist {
   const refFor = (docType: PaperType): PaperRef | null => {
-    const d = docs.find((x) => x.docType === docType);
+    const d = docs.find((x) => normalizeDocType(x.docType) === docType);
     if (!d || !d.driveFileId) return null;
     return { driveFileId: d.driveFileId, driveFileName: d.driveFileName, uploadedByUserId: d.uploadedBy, uploadedAtIso: d.uploadedAt };
   };
@@ -248,13 +320,16 @@ export function buildChecklistFromDocs(
       dateIso: x.dateIso ?? '',
       photoDriveFileId: x.driveFileId,
     }));
-  const checklist: PapersChecklist = {    idCard: refFor('id_card'),
-    license: refFor('license'),
+  const checklist: PapersChecklist = {    idCardFront: refFor('id_card_front'),
+    idCardBack: refFor('id_card_back'),
+    licenseFront: refFor('license_front'),
+    licenseBack: refFor('license_back'),
     uniformSelfie: refFor('uniform_selfie'),
     whiteBackgroundPhoto: refFor('white_background_photo'),
     insuranceDeclaration: insurance,
     receipts,
     ndaPledge: refFor('nda_pledge'),
+    socialMediaPapers: refFor('social_media_papers'),
   };
   return checklist;
 }

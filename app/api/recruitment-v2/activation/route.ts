@@ -27,12 +27,14 @@ import {
 } from '@/lib/recruitmentV2/config';
 import {
   buildActivationRecord,
+  buildNotActivatedReason,
   confirmActivationAgainstImport,
 } from '@/lib/recruitmentV2/activation';
 import { addDaysIso } from '@/lib/recruitmentV2/dates';
 import {
   buildFunnelEvent,
   buildNotificationRow,
+  buildPendingDistributionNotificationRow,
 } from '@/lib/recruitmentV2/funnel';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import { findActivatedRiderCode } from '@/lib/recruitmentV2/talabatActivated';
@@ -92,6 +94,12 @@ export async function POST(request: NextRequest) {
     const lectureDateIso = String(row[9] ?? '').trim();
     const attendance = String(row[8] ?? '').trim();
     if (!lectureDateIso || attendance !== 'حضر') {
+      // P2-13 — persist WHY it did not activate (col 50,
+      // activationNotActivatedReason) so the reason is visible later on
+      // the lectures page, not only in this error response.
+      await store.updateCandidateCells(candidateId, {
+        50: buildNotActivatedReason('not_attended', ''),
+      });
       return NextResponse.json(
         { success: false, error: 'لا يمكن التفعيل قبل تأكيد حضور المحاضرة' },
         { status: 400 }
@@ -133,9 +141,22 @@ export async function POST(request: NextRequest) {
     }
 
     // The RiderCode comes from the import tab — never invented.
+    // P2-13 — a rider missing from the import tab (or an unreadable /
+    // not-yet-synced import) used to surface as a 500 with nothing
+    // persisted. It is a 400 now, and the reason is saved on the
+    // candidate (col 50) so it stays visible.
     const fullName = String(row[1] ?? '').trim();
     const phone = String(row[2] ?? '').trim();
-    const found = await findActivatedRiderCode({ name: fullName, phone });
+    let found;
+    try {
+      found = await findActivatedRiderCode({ name: fullName, phone });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'تعذر قراءة تاب الاستيراد';
+      await store.updateCandidateCells(candidateId, {
+        50: buildNotActivatedReason('import_not_found', msg),
+      });
+      return NextResponse.json({ success: false, error: msg }, { status: 400 });
+    }
     const built = buildActivationRecord({
       candidateId,
       lectureDateIso,
@@ -145,6 +166,11 @@ export async function POST(request: NextRequest) {
       mohamedUserId: getMohamedUserId(),
     });
     if (!built.ok) {
+      // P2-13 — same persistence for a validation failure (Friday
+      // lecture, activation date ≠ lecture + 1, invalid import code).
+      await store.updateCandidateCells(candidateId, {
+        50: buildNotActivatedReason('validation', built.error),
+      });
       return NextResponse.json({ success: false, error: built.error }, { status: 400 });
     }
     const nowIso = new Date().toISOString();
@@ -160,6 +186,9 @@ export async function POST(request: NextRequest) {
       11: activationDateIso,
       30: 'مؤكد',
       40: confirmed.riderCode,
+      // P2-13 — a successful activation clears any stale not-activated
+      // reason left by an earlier failed attempt.
+      50: '',
     });
     await store.appendFunnelEvent(
       buildFunnelEvent({
@@ -179,7 +208,20 @@ export async function POST(request: NextRequest) {
       buildNotificationRow({
         targetRole: 'recruitment_manager',
         targetUserCode: target ?? '',
-        message: `تم تفعيل الطيار ${fullName} (كود ${confirmed.riderCode}) — جاهز للاستلام في ${governorate}`,
+        message: `تم تفعيل الطيار ${fullName} (كود ${confirmed.riderCode}) — بانتظار التوزيع ثم الاستلام في ${governorate}`,
+        createdAtIso: nowIso,
+      })
+    );
+    // P1-7: the rider is now pending-distribution (activated, no
+    // supervisor yet) — notify Mohamed (admin) so he decides the
+    // supervisor; the decision itself is recorded by the distribution
+    // route (candidate cols 36/37/38 + funnel event).
+    await store.appendNotificationRow(
+      buildPendingDistributionNotificationRow({
+        candidateName: fullName,
+        riderCode: confirmed.riderCode,
+        governorate,
+        mohamedUserId: getMohamedUserId(),
         createdAtIso: nowIso,
       })
     );

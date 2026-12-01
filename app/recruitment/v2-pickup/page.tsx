@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { authFetch } from '@/lib/authFetch';
+import { buildDeliveryFormLink } from '@/lib/recruitmentV2/deliveryPrefill';
 
 type PickupRow =
   | {
@@ -14,6 +16,7 @@ type PickupRow =
       zone: string;
       activationDate: string;
       equipmentStatus: string;
+      supervisorCode: string;
     }
   | {
       kind: 'reactivation';
@@ -24,6 +27,7 @@ type PickupRow =
       governorate: string;
       zone: string;
       reactivatedAtIso: string;
+      supervisorCode: string;
     };
 
 /**
@@ -183,6 +187,18 @@ export default function PickupPage() {
                 {r.kind === 'new'
                   ? `تاريخ التفعيل: ${r.activationDate} — المعدات: ${r.equipmentStatus}`
                   : `تاريخ إعادة التفعيل: ${String(r.reactivatedAtIso ?? '').slice(0, 10)}`}
+                {r.supervisorCode ? ` — المشرف: ${r.supervisorCode}` : ''}
+              </div>
+              {/* P2-15: record the delivery with this rider prefilled — the
+                  form opens with code/name/zone/supervisor/activation
+                  date from the pickup record instead of free text. */}
+              <div className="mt-2">
+                <Link
+                  href={buildDeliveryFormLink(r)}
+                  className="inline-block px-4 py-2 rounded-lg bg-emerald-500 text-white text-sm font-semibold"
+                >
+                  تسجيل تسليم المعدات
+                </Link>
               </div>
               <div className="flex flex-wrap items-end gap-2 mt-3">
                 <label className="flex items-center gap-2 text-sm">

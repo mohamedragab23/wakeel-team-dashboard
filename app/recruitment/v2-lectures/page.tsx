@@ -14,7 +14,9 @@ type IntakeRow = {
   lectureDate: string;
   lectureAttendance: string;
   lectureConfirmed: string;
+  lectureAbsenceReason: string;
   activationStatus: string;
+  activationNotActivatedReason: string;
   riderCode: string;
 };
 
@@ -84,6 +86,18 @@ export default function LecturesPage() {
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'فشل العملية');
       setOkMsg(successMsg);
+      // Fresh state for this candidate: the saved date/reason must not
+      // linger and override the reloaded row (P2-10 reschedule).
+      setDates((p) => {
+        const n = { ...p };
+        delete n[candidateId];
+        return n;
+      });
+      setReasons((p) => {
+        const n = { ...p };
+        delete n[candidateId];
+        return n;
+      });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'حدث خطأ');
@@ -92,8 +106,13 @@ export default function LecturesPage() {
     }
   }
 
-  function registerLecture(candidateId: string) {
-    const lectureDateIso = String(dates[candidateId] ?? '').trim();
+  // P2-10 — the date field stays available after a lecture is recorded:
+  // picking a new date re-registers (reschedules) the lecture. The API
+  // re-checks the Friday block + papers gate and clears the old
+  // attendance record. `fallbackDate` is the currently registered date,
+  // so saving without picking a new date keeps it.
+  function registerLecture(candidateId: string, fallbackDate?: string) {
+    const lectureDateIso = String(dates[candidateId] ?? '').trim() || String(fallbackDate ?? '').trim();
     if (!lectureDateIso) {
       setError('اختر تاريخ المحاضرة أولاً');
       return;
@@ -107,7 +126,7 @@ export default function LecturesPage() {
         exceptionReason: String(exceptions[candidateId] ?? '').trim() || undefined,
       },
       candidateId,
-      'تم تسجيل المحاضرة.'
+      fallbackDate ? 'تمت إعادة جدولة المحاضرة.' : 'تم تسجيل المحاضرة.'
     );
   }
 
@@ -122,6 +141,23 @@ export default function LecturesPage() {
       { action: 'attend', candidateId, attended, absenceReason: absenceReason || undefined },
       candidateId,
       attended ? 'تم تأكيد حضور المحاضرة.' : 'تم تسجيل الغياب.'
+    );
+  }
+
+  // P2-11 — after an absence, record that the rider will not attend at
+  // all, with a reason. The API stores lectureAttendance =
+  // 'لن يحضر أبداً' + lectureAbsenceReason.
+  function markWillNotAttend(candidateId: string) {
+    const absenceReason = String(reasons[candidateId] ?? '').trim();
+    if (!absenceReason) {
+      setError('سبب عدم الحضور نهائياً مطلوب عند تسجيل "لن يحضر أبداً"');
+      return;
+    }
+    void callApi(
+      '/api/recruitment-v2/lectures',
+      { action: 'will_not_attend', candidateId, absenceReason },
+      candidateId,
+      'تم تسجيل "لن يحضر أبداً" مع السبب.'
     );
   }
 
@@ -140,7 +176,9 @@ export default function LecturesPage() {
       <p className="text-sm text-[rgba(234,240,255,0.7)] mb-6">
         سجّل المحاضرة (الورق لازم يكون مكتمل — إلا باستثناء مبرر من محمد)، أكّد
         الحضور يدوياً، وبعدها فعّل (التفعيل = المحاضرة + يوم، والكود بيتقرأ من
-        تاب الاستيراد، مش بيتكتب يدوياً).
+        تاب الاستيراد، مش بيتكتب يدوياً). بعد تسجيل المحاضرة تقدر تعيد
+        جدولتها بتاريخ جديد (نفس قواعد الجمعة والورق)، ولو غاب تقدر تسجّل
+        إنه «لن يحضر أبداً» مع السبب.
         {governorate ? ` — المحافظة: ${governorate}` : ''}
       </p>
       {loading && <p>جارٍ التحميل…</p>}
@@ -164,6 +202,9 @@ export default function LecturesPage() {
           const activated = r.activationStatus === 'مفعل - تم القبول';
           const attended = r.lectureAttendance === 'حضر';
           const lectureRegistered = !!r.lectureDate;
+          const willNotAttend = r.lectureAttendance === 'لن يحضر أبداً';
+          const isAbsent =
+            r.lectureAttendance === 'غائب' || r.lectureAttendance === 'لم يحضر';
           const busy = savingId === r.candidateId;
           return (
             <div
@@ -182,20 +223,35 @@ export default function LecturesPage() {
                     {lectureRegistered
                       ? `${r.lectureDate} — ${r.lectureAttendance || 'لم يُؤكَّد الحضور'}`
                       : 'لم تُسجَّل بعد'}
+                    {r.lectureAbsenceReason && !attended
+                      ? ` — سبب الغياب: ${r.lectureAbsenceReason}`
+                      : ''}
                     {' — '}
                     التفعيل:{' '}
                     {activated ? `مفعَّل (كود ${r.riderCode})` : 'غير مفعَّل'}
+                    {!activated && r.activationNotActivatedReason
+                      ? ` — سبب عدم التفعيل: ${r.activationNotActivatedReason}`
+                      : ''}
                   </div>
+                  {willNotAttend && (
+                    <div className="text-sm mt-1 text-rose-300">
+                      لن يحضر المحاضرة أبداً
+                      {r.lectureAbsenceReason ? ` — ${r.lectureAbsenceReason}` : ''}
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="flex flex-wrap items-end gap-2 mt-3">
-                {!lectureRegistered && (
+                {/* P2-10 — the date field stays available after registration
+                    so the manager can reschedule; hidden only once the
+                    rider attended (activation is next) or is activated. */}
+                {!attended && !activated && (
                   <>
                     <label className="text-sm">
-                      تاريخ المحاضرة
+                      {lectureRegistered ? 'تاريخ المحاضرة الجديد (إعادة جدولة)' : 'تاريخ المحاضرة'}
                       <input
                         type="date"
-                        value={dates[r.candidateId] ?? ''}
+                        value={dates[r.candidateId] ?? r.lectureDate ?? ''}
                         onChange={(e) =>
                           setDates((p) => ({ ...p, [r.candidateId]: e.target.value }))
                         }
@@ -217,15 +273,15 @@ export default function LecturesPage() {
                       </label>
                     )}
                     <button
-                      onClick={() => registerLecture(r.candidateId)}
+                      onClick={() => registerLecture(r.candidateId, lectureRegistered ? r.lectureDate : undefined)}
                       disabled={busy}
                       className="px-4 py-2 rounded-lg bg-gradient-to-l from-[color:var(--v2-accent-cyan)] to-[color:var(--v2-accent-purple)] text-black text-sm font-semibold disabled:opacity-50"
                     >
-                      {busy ? 'جارٍ الحفظ…' : 'تسجيل المحاضرة'}
+                      {busy ? 'جارٍ الحفظ…' : lectureRegistered ? 'إعادة جدولة المحاضرة' : 'تسجيل المحاضرة'}
                     </button>
                   </>
                 )}
-                {lectureRegistered && !attended && (
+                {lectureRegistered && !attended && !willNotAttend && (
                   <>
                     <button
                       onClick={() => attend(r.candidateId, true)}
@@ -250,6 +306,17 @@ export default function LecturesPage() {
                     >
                       {busy ? 'جارٍ الحفظ…' : 'غائب'}
                     </button>
+                    {/* P2-11 — only after an absence is recorded: the rider
+                        will not attend at all, with a reason. */}
+                    {isAbsent && (
+                      <button
+                        onClick={() => markWillNotAttend(r.candidateId)}
+                        disabled={busy}
+                        className="px-4 py-2 rounded-lg bg-rose-700 text-white text-sm font-semibold disabled:opacity-50"
+                      >
+                        {busy ? 'جارٍ الحفظ…' : 'لن يحضر أبداً'}
+                      </button>
+                    )}
                   </>
                 )}
                 {attended && !activated && (

@@ -7,7 +7,7 @@ import {
   adFromRow,
   adToRow,
   CANDIDATE_V2_COLS,
-  candidateRow57,
+  candidateRow58,
   funnelEventFromRow,
   funnelEventToRow,
   InMemoryRecruitmentV2Store,
@@ -67,12 +67,12 @@ describe('funnelEventToRow / funnelEventFromRow', () => {
 describe('InMemoryRecruitmentV2Store', () => {
   it('stores an intake candidate row and patches its V2 columns', async () => {
     const store = new InMemoryRecruitmentV2Store();
-    const { row57 } = buildIntakeCandidate(
+    const { row58 } = buildIntakeCandidate(
       { fullName: 'أحمد محمد', phone: '01012345678', governorate: 'الإسكندرية', adId: 'ad_1' },
       'girl_1',
       'c_1'
     );
-    await store.appendCandidateRow(row57);
+    await store.appendCandidateRow(row58);
     const candidates = await store.listCandidates();
     assert.equal(candidates.length, 1);
     assert.equal(candidates[0].id, 'c_1');
@@ -114,16 +114,19 @@ describe('InMemoryRecruitmentV2Store', () => {
     assert.equal((await store.listAds()).length, 2);
   });
 
-  it('candidateRow57 keeps the legacy 52 columns first', () => {
-    const { candidate, row57 } = buildIntakeCandidate(
-      { fullName: 'أحمد', phone: '01012345678', governorate: 'القاهرة' },
+  it('candidateRow58 keeps the legacy 52 columns first and stores vehiclePlan at col 57', () => {
+    const { candidate, row58 } = buildIntakeCandidate(
+      { fullName: 'أحمد', phone: '01012345678', governorate: 'القاهرة', vehiclePlan: 'موتوسيكل' },
       'girl_1',
       'c_9'
     );
-    const rebuilt = candidateRow57(candidate, { sourceGirl: 'girl_1', papersStatus: 'incomplete' });
-    assert.equal(rebuilt.length, 57);
-    assert.deepEqual(rebuilt.slice(0, 52), row57.slice(0, 52));
+    const rebuilt = candidateRow58(candidate, { sourceGirl: 'girl_1', papersStatus: 'incomplete', vehiclePlan: 'موتوسيكل' });
+    assert.equal(rebuilt.length, 58);
+    assert.deepEqual(rebuilt.slice(0, 52), row58.slice(0, 52));
     assert.equal(rebuilt[CANDIDATE_V2_COLS.sourceGirl], 'girl_1');
+    assert.equal(rebuilt[CANDIDATE_V2_COLS.vehiclePlan], 'موتوسيكل');
+    assert.equal(row58[CANDIDATE_V2_COLS.vehiclePlan], 'موتوسيكل');
+    assert.equal(row58.length, 58);
   });
 
   it('listAllDocs returns every doc (Phase 4 funnel papers computation)', async () => {

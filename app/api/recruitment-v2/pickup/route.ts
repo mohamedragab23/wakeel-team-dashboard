@@ -71,6 +71,8 @@ export async function GET(request: NextRequest) {
       activationDate: String(r[11] ?? ''),
       equipmentStatus: String(r[12] ?? ''),
       riderCode: String(r[40] ?? ''),
+      // P1-9: the pickup list shows only distributed riders (col 36).
+      finalAssignedSupervisorCode: String(r[36] ?? ''),
     }));
     const reactivations = (await store.listReactivations()).map((r) => ({
       reactivationId: r.reactivationId,
@@ -85,6 +87,9 @@ export async function GET(request: NextRequest) {
       // the lecture was attended AND the activation was confirmed.
       lectureAttendance: r.lectureAttendance,
       activationConfirmed: r.activationConfirmed,
+      // P2-15: supervisor (if already distributed after pickup) so the
+      // delivery form can prefill it.
+      distributedSupervisorCode: r.distributedSupervisorCode,
     }));
     const list = buildPickupList(
       candidates,
