@@ -22,6 +22,7 @@ import { getStoredUser, setStoredUser } from '@/lib/clientSession';
 const RECRUITMENT_USER_MENU = [
   { href: '/recruitment', label: 'لوحة التعيين', icon: '📊' },
   { href: '/recruitment/candidates', label: 'إدخال / متابعة المرشحين', icon: '👥' },
+  { href: '/recruitment/equipment-v2-delivery', label: 'تسجيل تسليم معدات', icon: '📤' },
 ];
 
 /** Admin may still open legacy archive/bulk for historical data. */
@@ -123,6 +124,12 @@ export default function Layout({ children }: LayoutProps) {
   };
 
   const getMenuItems = () => {
+    if (user?.role === 'advertising_girl') {
+      return [
+        { href: '/advertising/intake', label: 'إدخال متقدمين', icon: '📣' },
+        { href: '/advertising/funnel', label: 'أرقامي (الفانل)', icon: '📊' },
+      ];
+    }
     if (user?.role === 'recruitment_manager') {
       return RECRUITMENT_USER_MENU;
     }
@@ -153,6 +160,7 @@ export default function Layout({ children }: LayoutProps) {
         { href: '/equipment-delivery', label: 'تسليم معدات', icon: '📤' },
         { href: '/equipment-return', label: 'استرجاع معدات', icon: '📥' },
         { href: '/supervisor/equipment-status', label: 'عهدة/تسوية معدات الطيارين', icon: '🧾' },
+        { href: '/supervisor/equipment-v2', label: 'خصومات وإقرارات المعدات', icon: '🧾' },
         { href: '/manual-deductions', label: 'خصومات يدوية (V2)', icon: '✍️' },
         { href: '/termination-requests', label: 'الإقالات', icon: '🚫' },
         { href: '/reactivation-requests', label: 'إعادة التفعيل', icon: '🔄' },

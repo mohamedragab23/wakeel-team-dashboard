@@ -144,6 +144,8 @@ export function getAdminMenuDefs(): AdminMenuDef[] {
     { href: '/admin/deductions-reconcile', label: 'استقطاعات المدير (مقارنة)', icon: '🔎', feature: 'deductions_reconcile' },
     { href: '/admin/payout-cycles', label: 'دورات القبض', icon: '📅', feature: 'payout_cycles' },
     { href: '/admin/equipment-liability', label: 'مكتب عهدة المعدات', icon: '💳', feature: 'equipment_liability' },
+    { href: '/admin/equipment-v2-liability', label: 'عهدة المعدات V2', icon: '💳', feature: 'equipment_liability' },
+    { href: '/admin/equipment-v2-dry-run', label: 'شيت الاستقطاع (تجريبي)', icon: '🧮', feature: 'equipment_finance' },
     {
       href: '/admin/equipment-reconciliation',
       label: 'تسوية افتتاحية للمعدات',

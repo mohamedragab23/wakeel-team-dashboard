@@ -58,6 +58,29 @@ interface RiderPerformanceRow {
   workDays: number;
 }
 
+interface FamilyContact {
+  name: string;
+  relationship: string;
+  relationshipOther: string;
+  phone: string;
+}
+
+interface FamilyContactsData {
+  riderCode: string;
+  status: 'recorded' | 'not_recorded';
+  contacts: FamilyContact[];
+  candidateFound: boolean;
+  sourceLabel: string;
+  insuranceDeclaration: {
+    present: boolean;
+    familyContactsCount: number | null;
+    uploadedAt: string | null;
+  };
+  mismatch: boolean;
+  noteAr: string;
+  riderName: string | null;
+}
+
 export default function AdminRidersPage() {
   const todayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
   const [perfStart, setPerfStart] = useState(todayIso);
@@ -120,6 +143,10 @@ export default function AdminRidersPage() {
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingRider, setEditingRider] = useState<Rider | null>(null);
+  const [familyModalRider, setFamilyModalRider] = useState<Rider | null>(null);
+  const [familyData, setFamilyData] = useState<FamilyContactsData | null>(null);
+  const [familyLoading, setFamilyLoading] = useState(false);
+  const [familyError, setFamilyError] = useState('');
   const [rosterSearch, setRosterSearch] = useState('');
   const [formData, setFormData] = useState<Partial<Rider>>({
     code: '',
@@ -257,6 +284,27 @@ export default function AdminRidersPage() {
       supervisorCode: rider.supervisorCode,
       phone: rider.phone || '',
       status: rider.status || 'نشط' });
+  };
+
+  // Phase 4 — family (emergency) contacts, read-only. Fetched on demand
+  // per rider (never for the whole list); the modal never edits anything.
+  const openFamilyContacts = async (rider: Rider) => {
+    setFamilyModalRider(rider);
+    setFamilyData(null);
+    setFamilyError('');
+    setFamilyLoading(true);
+    try {
+      const res = await authFetch(
+        `/api/admin/riders/family-contacts?riderCode=${encodeURIComponent(rider.code)}`
+      );
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || 'تعذر تحميل جهات اتصال الأهل');
+      setFamilyData(data.data as FamilyContactsData);
+    } catch (e) {
+      setFamilyError(e instanceof Error ? e.message : 'حدث خطأ');
+    } finally {
+      setFamilyLoading(false);
+    }
   };
 
   const handleDelete = (code: string) => {
@@ -909,6 +957,12 @@ export default function AdminRidersPage() {
                       <td className="py-4 px-4 text-sm">
                         <div className="flex gap-2 justify-end">
                           <button
+                            onClick={() => openFamilyContacts(rider)}
+                            className="px-3 py-1 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-xs"
+                          >
+                            جهات اتصال الأهل
+                          </button>
+                          <button
                             onClick={() => handleEdit(rider)}
                             className="px-3 py-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-xs"
                           >
@@ -1018,6 +1072,90 @@ export default function AdminRidersPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Family contacts modal — read-only (Phase 4). Never edits data. */}
+        {familyModalRider && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+            <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md">
+              <h3 className="text-xl font-bold text-gray-800 mb-1">جهات اتصال الأهل</h3>
+              <p className="text-sm text-gray-500 mb-4">
+                {familyModalRider.name} — كود {familyModalRider.code}
+              </p>
+              {familyLoading && (
+                <p className="py-6 text-center text-gray-500">جارٍ التحميل…</p>
+              )}
+              {familyError && (
+                <p className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm mb-4">
+                  {familyError}
+                </p>
+              )}
+              {familyData && (
+                <div className="space-y-4">
+                  <p className="text-xs text-gray-500">
+                    المصدر: {familyData.sourceLabel}
+                  </p>
+                  {familyData.status === 'recorded' ? (
+                    <ul className="divide-y divide-gray-100 border border-gray-100 rounded-lg overflow-hidden">
+                      {familyData.contacts.map((c, i) => (
+                        <li key={`fc-${i}`} className="px-4 py-3 flex items-center justify-between gap-3">
+                          <div>
+                            <p className="font-medium text-gray-800">{c.name}</p>
+                            <p className="text-sm text-gray-500">
+                              {c.relationship}
+                              {c.relationshipOther ? ` (${c.relationshipOther})` : ''}
+                            </p>
+                          </div>
+                          <span className="text-sm text-gray-700 tabular-nums" dir="ltr">
+                            {c.phone}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+                      جهات اتصال الأهل غير مسجلة لهذا الطيار.
+                    </p>
+                  )}
+                  {familyData.mismatch && (
+                    <p className="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+                      تنبيه: إقرار التأمين مرفوع ومسجل فيه{' '}
+                      {familyData.insuranceDeclaration.familyContactsCount} جهات اتصال،
+                      بس بياناتهم مش موجودة في تاب جهات الاتصال — يتصلح من شاشة
+                      مستندات المرشح.
+                    </p>
+                  )}
+                  <p className="text-sm text-gray-600">{familyData.noteAr}</p>
+                  {familyData.insuranceDeclaration.present && (
+                    <p className="text-xs text-gray-500">
+                      إقرار التأمين مرفوع
+                      {familyData.insuranceDeclaration.familyContactsCount != null
+                        ? ` — مسجل فيه ${familyData.insuranceDeclaration.familyContactsCount} جهات اتصال`
+                        : ''}
+                      {familyData.insuranceDeclaration.uploadedAt
+                        ? ` — ${String(familyData.insuranceDeclaration.uploadedAt).slice(0, 10)}`
+                        : ''}
+                    </p>
+                  )}
+                  <p className="text-xs text-gray-400">
+                    العرض للقراءة فقط — التعديل من ملف المرشح (شاشة المستندات)،
+                    مش من هنا.
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setFamilyModalRider(null);
+                  setFamilyData(null);
+                  setFamilyError('');
+                }}
+                className="mt-5 w-full bg-gray-300 text-gray-700 py-2 rounded-lg font-semibold hover:bg-gray-400 transition-colors"
+              >
+                إغلاق
+              </button>
             </div>
           </div>
         )}

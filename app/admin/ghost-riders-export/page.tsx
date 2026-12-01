@@ -108,7 +108,7 @@ export default function GhostRidersExportPage() {
                   <option value="Heliopolis">Heliopolis</option>
                   <option value="Mansoura">Mansoura</option>
                   <option value="Nasr city">Nasr city</option>
-                  <option value="Tagammaa golden square">Tagammaa golden square</option>
+                  <option value="Tagammoa golden square">Tagammoa golden square</option>
                 </select>
               </div>
 
