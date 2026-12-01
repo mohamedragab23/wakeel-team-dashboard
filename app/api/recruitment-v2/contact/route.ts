@@ -102,7 +102,11 @@ export async function GET(request: NextRequest) {
         lectureDate: String(row[9] ?? ''),
         lectureAttendance: String(row[8] ?? ''),
         lectureConfirmed: String(row[29] ?? ''),
+        // P2-11/P2-13 — the lectures page shows the absence reason and
+        // the why-not-activated reason from this list response.
+        lectureAbsenceReason: String(row[49] ?? ''),
         activationStatus: String(row[10] ?? ''),
+        activationNotActivatedReason: String(row[50] ?? ''),
         riderCode: String(row[40] ?? ''),
       });
     }

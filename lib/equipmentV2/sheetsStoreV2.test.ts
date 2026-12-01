@@ -8,6 +8,8 @@ import {
   declarationToRow,
   parseAdminPricingRows,
   parsePayoutCycleRows,
+  isRiderDistributed,
+  findRosterRider,
   parseRosterRows,
   ridersForSupervisor,
   storedLiabilityFromRow,
@@ -184,5 +186,46 @@ describe('equipment V2 sheets store (in-memory)', () => {
     ];
     const cycles = parsePayoutCycleRows(rows);
     assert.deepEqual(cycles.map((c) => c.cycleId), ['C1', 'C2']);
+  });
+});
+
+describe('equipment V2 roster — distribution gate (P1-9) + jacket price (P1-8)', () => {
+  const roster = parseRosterRows([
+    ['code', 'name', 'region', 'supervisor'],
+    ['652049', 'Rider One', 'Alex', 'WA-007'],
+    ['652050', 'Rider Two', 'Alex', ''],
+    ['652051', 'Rider Three', 'Cairo', 'WA-007'],
+  ]);
+
+  it('a rider with a supervisor in المناديب is distributed', () => {
+    assert.equal(isRiderDistributed(roster, '652049'), true);
+    assert.equal(isRiderDistributed(roster, '652051'), true);
+  });
+
+  it('a rider with no المناديب row, or a row with no supervisor, is NOT distributed', () => {
+    assert.equal(isRiderDistributed(roster, '999999'), false);
+    assert.equal(isRiderDistributed(roster, '652050'), false);
+    assert.equal(isRiderDistributed(roster, ''), false);
+  });
+
+  it('matches rider codes ignoring leading zeros', () => {
+    assert.equal(isRiderDistributed(roster, '0652049'), true);
+    assert.equal(findRosterRider(roster, '0652049')?.code, '652049');
+    assert.equal(findRosterRider(roster, '999999'), null);
+  });
+
+  it('parses the Admin jacket price from the jacket column; absent when the cell is empty', () => {
+    const withJacket = parseAdminPricingRows([
+      ['motorcycleBox', 'bicycleBox', 'tshirt', 'jacket', 'helmet', 'securityCheck'],
+      [530, 530, 135, 400, 0, 100],
+    ]);
+    assert.ok(withJacket && withJacket.ok);
+    if (withJacket && withJacket.ok) assert.equal(withJacket.snapshot.jacketPiasters, 40000);
+    const noJacket = parseAdminPricingRows([
+      ['motorcycleBox', 'bicycleBox', 'tshirt', 'jacket', 'helmet', 'securityCheck'],
+      [530, 530, 135, '', 0, 100],
+    ]);
+    assert.ok(noJacket && noJacket.ok);
+    if (noJacket && noJacket.ok) assert.equal(noJacket.snapshot.jacketPiasters, undefined);
   });
 });

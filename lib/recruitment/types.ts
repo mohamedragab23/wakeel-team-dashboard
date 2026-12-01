@@ -11,8 +11,10 @@ export const CONTACT_STATUS_VALUES = [
 ] as const;
 export type ContactStatus = (typeof CONTACT_STATUS_VALUES)[number];
 
-/** حضور المحاضرة */
-export const LECTURE_ATTENDANCE_VALUES = ['لم يحضر', 'حضر', 'غائب'] as const;
+/** حضور المحاضرة — 'لن يحضر أبداً' (P2-11): لن يحضر المحاضرة نهائياً،
+ * مع سبب في lectureAbsenceReason. يختلف عن 'غائب' (غاب عن محاضرة محددة
+ * ويمكن إعادة جدولتها) وعن 'لم يحضر'. */
+export const LECTURE_ATTENDANCE_VALUES = ['لم يحضر', 'حضر', 'غائب', 'لن يحضر أبداً'] as const;
 export type LectureAttendance = (typeof LECTURE_ATTENDANCE_VALUES)[number];
 
 /** علاقة جهة الاتصال (Phase B) */
@@ -36,6 +38,7 @@ export const RECRUITMENT_PIPELINE_STAGE_VALUES = [
   'awaiting_lecture',
   'absent',
   'rescheduled',
+  'will_not_attend',
   'attended_awaiting_activation',
   'activated',
   'not_activated',

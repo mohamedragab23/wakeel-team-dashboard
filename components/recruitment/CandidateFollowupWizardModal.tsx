@@ -113,6 +113,20 @@ export default function CandidateFollowupWizardModal({ candidate, open, onClose,
       }
       return true;
     }
+    // P2-12 — step 2 (lecture): an absence needs a written reason or the
+    // save fails with 400 (validateLectureAttendancePatch); attending
+    // needs a lecture date. Same gate the API enforces.
+    if (step === 2) {
+      if (form.lectureAttendance === 'حضر') return !!form.lectureDate?.trim();
+      if (
+        form.lectureAttendance === 'لم يحضر' ||
+        form.lectureAttendance === 'غائب' ||
+        form.lectureAttendance === 'لن يحضر أبداً'
+      ) {
+        return !!form.lectureAbsenceReason?.trim();
+      }
+      return true;
+    }
     if (step === 4 && form.equipmentStatus === 'لم يستلم') {
       return !!form.equipmentNotReceivedReason?.trim() && !!form.equipmentExpectedDate;
     }
@@ -174,6 +188,11 @@ export default function CandidateFollowupWizardModal({ candidate, open, onClose,
     setError('');
     try {
       const payload: Partial<Candidate> = { ...form };
+      // P2-12 — attending clears a stale absence reason (same as the V2
+      // attend path, which writes lectureAbsenceReason = '').
+      if (form.lectureAttendance === 'حضر') {
+        payload.lectureAbsenceReason = '';
+      }
       if (form.activationStatus === 'مرفوض' && activationRejectReason.trim()) {
         payload.activationNotActivatedReason = activationRejectReason.trim();
         const reasonText = `سبب عدم التفعيل: ${activationRejectReason.trim()}`;
@@ -314,8 +333,29 @@ export default function CandidateFollowupWizardModal({ candidate, open, onClose,
                 <option value="لم يحضر">لم يحضر</option>
                 <option value="حضر">حضر</option>
                 <option value="غائب">غائب</option>
+                <option value="لن يحضر أبداً">لن يحضر أبداً</option>
               </select>
             </Field>
+            {/* P2-12 — absence reason: without it the save fails with 400
+                (validateLectureAttendancePatch rejects an absence with no
+                reason). Shown for every non-attendance value, including
+                'لن يحضر أبداً' (P2-11). */}
+            {(form.lectureAttendance === 'لم يحضر' ||
+              form.lectureAttendance === 'غائب' ||
+              form.lectureAttendance === 'لن يحضر أبداً') && (
+              <Field label="سبب عدم الحضور (مطلوب عند الغياب)">
+                <textarea
+                  className={inputClass + ' min-h-[80px]'}
+                  placeholder={
+                    form.lectureAttendance === 'لن يحضر أبداً'
+                      ? 'ليه مش هيحضر المحاضرة نهائياً؟'
+                      : 'ليه محضرش المحاضرة؟'
+                  }
+                  value={form.lectureAbsenceReason ?? ''}
+                  onChange={(e) => setForm({ ...form, lectureAbsenceReason: e.target.value })}
+                />
+              </Field>
+            )}
             <Field label="تاريخ الحضور">
               <input
                 type="date"
@@ -329,63 +369,47 @@ export default function CandidateFollowupWizardModal({ candidate, open, onClose,
 
         {step === 3 && (
           <div className="space-y-3">
-            <Field label="تأكيد التفعيل">
-              <select
-                className={inputClass}
-                value={form.activationConfirmed ?? 'غير مؤكد'}
-                onChange={(e) =>
-                  setForm({ ...form, activationConfirmed: e.target.value as Candidate['activationConfirmed'] })
-                }
-              >
-                {CONFIRMATION_VALUES.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="حالة التفعيل">
-              <select
-                className={inputClass}
-                value={form.activationStatus ?? 'غير مفعل'}
-                onChange={(e) => setForm({ ...form, activationStatus: e.target.value as Candidate['activationStatus'] })}
-              >
-                <option value="غير مفعل">غير مفعل</option>
-                <option value="مفعل - تم القبول">مفعل - تم القبول</option>
-                <option value="مرفوض">مرفوض</option>
-              </select>
-            </Field>
-            {form.activationStatus === 'مرفوض' && (
-              <Field label="سبب عدم التفعيل">
-                <textarea
-                  className={inputClass + ' min-h-[80px]'}
-                  value={activationRejectReason}
-                  onChange={(e) => setActivationRejectReason(e.target.value)}
-                />
-              </Field>
-            )}
-            <Field label="تاريخ التفعيل">
-              <input
-                type="date"
-                className={inputClass}
-                value={form.activationDate ?? ''}
-                onChange={(e) => setForm({ ...form, activationDate: e.target.value })}
-              />
-            </Field>
-            {v2Enabled && (
-              <>
-                <Field label="كود المندوب (مطلوب عند التفعيل)">
-                  <input
-                    className={inputClass}
-                    value={form.riderCode ?? ''}
-                    onChange={(e) => setForm({ ...form, riderCode: e.target.value })}
-                    placeholder="أرقام فقط — ليس كود مشرف WA-"
-                  />
-                </Field>
-                <p className="text-xs text-[rgba(234,240,255,0.65)] leading-relaxed">
-                  التفعيل يتطلب جهتي اتصال عائلة/طوارئ على الأقل، أو موافقة أدمن على الاستثناء. تعيين
-                  مشرف التشغيل يتم لاحقاً بواسطة الأدمن فقط.
+            {/* P0-2: no manual activation here — the only activation path for
+                a new candidate is the V2 lectures page (code read from the
+                import tab, activation = lecture + 1). This step only records
+                a rejection; an already-activated rider is shown read-only. */}
+            {activationDone ? (
+              <div className="rounded-lg border border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.03)] p-3 text-sm space-y-1">
+                <p className="font-semibold">تم تفعيل المرشح</p>
+                <p className="text-[rgba(234,240,255,0.75)]">كود المندوب: {form.riderCode || '—'}</p>
+                <p className="text-[rgba(234,240,255,0.75)]">تاريخ التفعيل: {form.activationDate || '—'}</p>
+                <p className="text-xs text-[rgba(234,240,255,0.55)]">
+                  التفعيل تم من صفحة المحاضرات (V2) — الكود مقروء من تاب طلبات.
                 </p>
+              </div>
+            ) : (
+              <>
+                <Field label="حالة التفعيل">
+                  <select
+                    className={inputClass}
+                    value={form.activationStatus ?? 'غير مفعل'}
+                    onChange={(e) => setForm({ ...form, activationStatus: e.target.value as Candidate['activationStatus'] })}
+                  >
+                    <option value="غير مفعل">غير مفعل</option>
+                    <option value="مرفوض">مرفوض</option>
+                  </select>
+                </Field>
+                {form.activationStatus === 'مرفوض' && (
+                  <Field label="سبب عدم التفعيل">
+                    <textarea
+                      className={inputClass + ' min-h-[80px]'}
+                      value={activationRejectReason}
+                      onChange={(e) => setActivationRejectReason(e.target.value)}
+                    />
+                  </Field>
+                )}
+                <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-200 leading-relaxed">
+                  التفعيل يتم من صفحة المحاضرات (V2) فقط: بعد تأكيد حضور المحاضرة، يُقرأ كود
+                  المندوب تلقائياً من تاب طلبات، ويكون تاريخ التفعيل اليوم التالي للمحاضرة.{' '}
+                  <a className="underline font-semibold" href="/recruitment/v2-lectures">
+                    فتح صفحة المحاضرات
+                  </a>
+                </div>
               </>
             )}
             {v2Enabled &&

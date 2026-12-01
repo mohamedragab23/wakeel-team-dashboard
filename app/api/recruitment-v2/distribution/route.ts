@@ -25,8 +25,9 @@ import { assertRecruitmentApiAccess } from '@/lib/recruitment/recruitmentAuth';
 import { getAllSupervisors } from '@/lib/adminService';
 import {
   ACTIVATION_STATUS_VALUE,
+  getMohamedUserId,
 } from '@/lib/recruitmentV2/config';
-import { validateDistribution } from '@/lib/recruitmentV2/distribution';
+import { validateDistribution, buildDistributionDecision } from '@/lib/recruitmentV2/distribution';
 import { buildFunnelEvent } from '@/lib/recruitmentV2/funnel';
 import { isAwaitingDistribution } from '@/lib/recruitmentV2/pickup';
 import { buildRiderRow } from '@/lib/recruitmentV2/riders';
@@ -175,12 +176,30 @@ export async function POST(request: NextRequest) {
     }
     const nowIso = new Date().toISOString();
     const note = String(body.note ?? '').trim();
+    // P1-7: record Mohamed's decision (which supervisor + when) on the
+    // existing assignment record — col 36 supervisor, col 37 time, and
+    // col 38 (assignmentNote) the decision note naming the decider
+    // (Mohamed), the supervisor, the time, and who executed it. The
+    // funnel event below carries the same note.
+    const decision = buildDistributionDecision({
+      riderName: String(row?.[1] ?? ''),
+      riderCode: String(row?.[40] ?? ''),
+      supervisorCode,
+      supervisorName: String(supervisor?.name ?? ''),
+      decidedByUserId: getMohamedUserId(),
+      decidedAtIso: nowIso,
+      executedByUserId: String(auth.decoded.code ?? ''),
+      executedByName: String(auth.decoded.name ?? ''),
+      decidedDirectlyByMohamed:
+        auth.decoded.role === 'admin' &&
+        String(auth.decoded.code ?? '') === getMohamedUserId(),
+    });
     await store.updateCandidateCells(candidateId, {
       34: supervisorCode,
       35: 'تم التعيين',
       36: supervisorCode,
       37: nowIso,
-      38: note,
+      38: note ? `${decision.note} — ملاحظة مسئول التعيينات: ${note}` : decision.note,
     });
     await store.appendFunnelEvent(
       buildFunnelEvent({
@@ -189,7 +208,7 @@ export async function POST(request: NextRequest) {
         actorUserId: String(auth.decoded.code ?? ''),
         actorRole: String(auth.decoded.role ?? ''),
         governorate: String(row?.[24] ?? ''),
-        note: `تم التوزيع على المشرف ${supervisorCode}${note ? ` — ${note}` : ''}${riderRow.created ? ' — وأُضيف الطيار في ورقة المناديب' : ' — صف المناديب كان موجوداً وتم تحديثه'}`,
+        note: `تم التوزيع على المشرف ${supervisorCode}${note ? ` — ${note}` : ''}${riderRow.created ? ' — وأُضيف الطيار في ورقة المناديب' : ' — صف المناديب كان موجوداً وتم تحديثه'} — ${decision.note}`,
         createdAtIso: nowIso,
       })
     );

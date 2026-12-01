@@ -18,6 +18,15 @@
  * rule was superseded by Mohamed's answer). Admin can distribute too.
  * Validation lives in distribution.ts; this file only holds the
  * awaiting-distribution rule.
+ *
+ * P1-9 (order enforcement): a NEW rider reaches the pickup list ONLY
+ * after distribution (finalAssignedSupervisorCode non-empty) — the
+ * delivery API enforces the same rule against the المناديب roster, so
+ * an undistributed rider can neither appear here nor receive equipment.
+ * REACTIVATIONS are deliberately NOT gated here: Mohamed's decision
+ * 2026-12-01 00:47 distributes a reactivated rider only AFTER pickup
+ * (equipment re-issued), and he already has a المناديب row from his
+ * first employment, so the delivery-API roster gate still passes for him.
  */
 
 import { ACTIVATION_STATUS_VALUE } from './config';
@@ -33,6 +42,13 @@ export type PickupCandidateInput = {
   activationDate: string;
   equipmentStatus: string;
   riderCode: string;
+  /**
+   * Final assigned supervisor code (col 36 of مرشحين_التعيين).
+   * P1-9: a NEW rider is ready for pickup ONLY after distribution —
+   * an undistributed rider must not reach the pickup list, because no
+   * equipment delivery may be recorded for him (see isReadyForPickup).
+   */
+  finalAssignedSupervisorCode: string;
 };
 
 export type ReactivationPickupInput = {
@@ -48,6 +64,12 @@ export type ReactivationPickupInput = {
   lectureAttendance: string;
   /** True once activation is confirmed against the import tab (lecture+1). */
   activationConfirmed: boolean;
+  /**
+   * Supervisor the reactivated rider was distributed to (Mohamed
+   * 2026-12-01 00:47: AFTER pickup) — '' until distributed; P2-15 the
+   * pickup row carries it so the delivery form can prefill it.
+   */
+  distributedSupervisorCode?: string;
 };
 
 export type PickupRow =
@@ -61,6 +83,12 @@ export type PickupRow =
       zone: string;
       activationDate: string;
       equipmentStatus: string;
+      /**
+       * Final assigned supervisor code (col 36) — P2-15: the pickup page
+       * links to the equipment delivery form, which prefills the
+       * supervisor from this value instead of free text.
+       */
+      supervisorCode: string;
     }
   | {
       kind: 'reactivation';
@@ -71,12 +99,28 @@ export type PickupRow =
       governorate: string;
       zone: string;
       reactivatedAtIso: string;
+      /**
+       * Supervisor the reactivated rider was distributed to AFTER pickup
+       * (distributedSupervisorCode) — '' when not distributed yet; the
+       * delivery form leaves the supervisor editable in that case.
+       */
+      supervisorCode: string;
     };
 
-/** A candidate is ready for pickup: activated, equipment not yet received. */
+/** True when a supervisor code is assigned (non-empty after trim). */
+export function hasSupervisorAssigned(supervisorCode: string | null | undefined): boolean {
+  return String(supervisorCode ?? '').trim() !== '';
+}
+
+/**
+ * A candidate is ready for pickup: activated, DISTRIBUTED (a supervisor
+ * assigned — P1-9: equipment may only be delivered to a distributed
+ * rider), equipment not yet received.
+ */
 export function isReadyForPickup(c: PickupCandidateInput): boolean {
   return (
     String(c.activationStatus ?? '').trim() === ACTIVATION_STATUS_VALUE &&
+    hasSupervisorAssigned(c.finalAssignedSupervisorCode) &&
     String(c.equipmentStatus ?? '').trim() !== 'تم الاستلام'
   );
 }
@@ -137,6 +181,7 @@ export function buildPickupList(
       zone: c.zone,
       activationDate: c.activationDate,
       equipmentStatus: c.equipmentStatus,
+      supervisorCode: String(c.finalAssignedSupervisorCode ?? '').trim(),
     });
   }
   for (const r of reactivations) {
@@ -151,6 +196,7 @@ export function buildPickupList(
       governorate: r.governorate,
       zone: r.zone,
       reactivatedAtIso: r.reactivatedAtIso,
+      supervisorCode: String(r.distributedSupervisorCode ?? '').trim(),
     });
   }
   return rows;

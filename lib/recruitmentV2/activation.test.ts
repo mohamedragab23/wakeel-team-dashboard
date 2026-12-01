@@ -8,6 +8,7 @@ import { describe, it } from 'node:test';
 import {
   activationDateError,
   buildActivationRecord,
+  buildNotActivatedReason,
   confirmActivationAgainstImport,
   isValidMohamedException,
   lectureDateError,
@@ -211,5 +212,32 @@ describe('confirmActivationAgainstImport', () => {
         confirmedAtIso: 'bad',
       })
     );
+  });
+});
+
+describe('buildNotActivatedReason (P2-13)', () => {
+  it('names the missing lecture attendance for not_attended', () => {
+    assert.match(
+      buildNotActivatedReason('not_attended', ''),
+      /لم يُؤكَّد حضور المحاضرة/
+    );
+  });
+  it('stores the import-tab error verbatim for import_not_found', () => {
+    const detail =
+      'الطيار مش موجود في تاب الاستيراد «الطيارين_المفعلين_طلبات» — تأكد إنه اتفعّل فعلاً';
+    assert.equal(buildNotActivatedReason('import_not_found', detail), detail);
+  });
+  it('falls back to a default message when the import detail is empty', () => {
+    assert.match(
+      buildNotActivatedReason('import_not_found', '   '),
+      /تاب الاستيراد/
+    );
+  });
+  it('stores the validation error verbatim for validation failures', () => {
+    const detail = 'تاريخ التفعيل يجب أن يكون اليوم التالي للمحاضرة';
+    assert.equal(buildNotActivatedReason('validation', detail), detail);
+  });
+  it('falls back to a default message when the validation detail is empty', () => {
+    assert.match(buildNotActivatedReason('validation', ''), /لم يتم التفعيل/);
   });
 });

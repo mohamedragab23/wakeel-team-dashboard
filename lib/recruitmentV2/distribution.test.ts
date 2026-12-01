@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildDistributionDecision,
   validateDistribution,
   type DistributionCandidateInput,
 } from './distribution';
@@ -169,5 +170,45 @@ describe('validateDistribution — candidate / supervisor rules', () => {
     });
     assert.equal(r.ok, true);
     if (r.ok) assert.equal(r.alreadyAssigned, true);
+  });
+});
+
+describe('buildDistributionDecision (P1-7)', () => {
+  const base = {
+    riderName: 'أحمد محمد',
+    riderCode: '652049',
+    supervisorCode: 'WA-001',
+    supervisorName: 'المشرف الأول',
+    decidedByUserId: 'admin',
+    decidedAtIso: '2026-12-01T10:00:00.000Z',
+    executedByUserId: 'WA-023',
+    executedByName: 'سيف',
+    decidedDirectlyByMohamed: false,
+  };
+  it('records which supervisor Mohamed chose, when, and who executed it', () => {
+    const d = buildDistributionDecision(base);
+    assert.equal(d.supervisorCode, 'WA-001');
+    assert.equal(d.decidedByUserId, 'admin');
+    assert.equal(d.decidedAtIso, '2026-12-01T10:00:00.000Z');
+    assert.equal(d.executedByUserId, 'WA-023');
+    assert.ok(d.note.includes('قرار محمد'));
+    assert.ok(d.note.includes('WA-001'));
+    assert.ok(d.note.includes('2026-12-01T10:00:00.000Z'));
+    assert.ok(d.note.includes('سيف'));
+  });
+  it('says so when Mohamed decided it himself in the dashboard', () => {
+    const d = buildDistributionDecision({
+      ...base,
+      executedByUserId: 'admin',
+      executedByName: 'محمد',
+      decidedDirectlyByMohamed: true,
+    });
+    assert.equal(d.decidedDirectlyByMohamed, true);
+    assert.ok(d.note.includes('بنفسه'));
+  });
+  it('throws without supervisor, decider, or executor', () => {
+    assert.throws(() => buildDistributionDecision({ ...base, supervisorCode: '' }));
+    assert.throws(() => buildDistributionDecision({ ...base, decidedByUserId: '' }));
+    assert.throws(() => buildDistributionDecision({ ...base, executedByUserId: '' }));
   });
 });

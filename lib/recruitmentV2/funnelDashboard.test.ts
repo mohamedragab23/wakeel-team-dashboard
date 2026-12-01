@@ -22,6 +22,7 @@ function row(spec: {
   phone?: string;
   appliedDate?: string;
   governorate?: string;
+  vehicleType?: string;
   sourceGirl?: string;
   sourceAdId?: string;
   lectureAttendance?: string;
@@ -37,6 +38,7 @@ function row(spec: {
   r[8] = spec.lectureAttendance ?? 'لم يحضر';
   r[10] = spec.activationStatus ?? 'غير مفعل';
   r[12] = spec.equipmentStatus ?? 'لم يستلم';
+  r[22] = spec.vehicleType ?? 'موتوسيكل';
   r[24] = spec.governorate ?? 'الإسكندرية';
   r[36] = spec.supervisorCode ?? '';
   r[52] = spec.sourceGirl ?? '';
@@ -44,7 +46,7 @@ function row(spec: {
   return r;
 }
 
-/** A complete papers set for one candidate (all 7 types + 2 receipts). */
+/** A complete papers set for one candidate (all types + 2 receipts). */
 function fullDocs(candidateId: string): CandidateDoc[] {
   const mk = (docType: CandidateDoc['docType'], extra: Partial<CandidateDoc> = {}): CandidateDoc => ({
     docId: `doc_${candidateId}_${docType}`,
@@ -60,15 +62,25 @@ function fullDocs(candidateId: string): CandidateDoc[] {
     ...extra,
   });
   return [
-    mk('id_card'),
-    mk('license'),
+    mk('id_card_front'),
+    mk('id_card_back'),
+    mk('license_front'),
+    mk('license_back'),
     mk('uniform_selfie'),
     mk('white_background_photo'),
     mk('insurance_declaration', { familyContactsCount: 2 }),
     mk('receipt', { amountEgp: 10000, dateIso: '2026-11-26' }),
     mk('receipt', { docId: `doc_${candidateId}_receipt2`, amountEgp: 10000, dateIso: '2026-11-26' }),
     mk('nda_pledge'),
+    mk('social_media_papers'),
   ];
+}
+
+/** Complete papers for a bicycle rider: same as fullDocs, no license. */
+function fullDocsBicycle(candidateId: string): CandidateDoc[] {
+  return fullDocs(candidateId).filter(
+    (d) => d.docType !== 'license_front' && d.docType !== 'license_back'
+  );
 }
 
 function ev(over: Partial<FunnelEvent> & { type: FunnelEvent['type'] }): FunnelEvent {
@@ -293,5 +305,23 @@ describe('buildFunnelDashboard — date range', () => {
     });
     assert.equal(d.totals.entered, 4);
     assert.equal(d.excludedUndated, 0);
+  });
+});
+
+describe('buildFunnelDashboard — papers complete respects vehicle (P1-6)', () => {
+  it('a bicycle rider with no license docs counts as papers-complete', () => {
+    const rows = [
+      row({ id: 'c_bike', name: 'عجلة', governorate: 'الإسكندرية', vehicleType: 'عجلة', sourceGirl: 'WA-024', sourceAdId: 'ad_alex' }),
+      row({ id: 'c_moto', name: 'موتوسيكل', governorate: 'الإسكندرية', vehicleType: 'موتوسيكل', sourceGirl: 'WA-024', sourceAdId: 'ad_alex' }),
+    ];
+    const docsByCandidate = new Map<string, CandidateDoc[]>([
+      ['c_bike', fullDocsBicycle('c_bike')],
+      // Same docs for the motorcycle rider: no license → NOT complete.
+      ['c_moto', fullDocsBicycle('c_moto')],
+    ]);
+    const d = buildFunnelDashboard({
+      candidateRows: rows, events: [], ads: ADS, docsByCandidate, scope: { role: 'admin' },
+    });
+    assert.equal(d.totals.papersComplete, 1); // the bicycle rider only
   });
 });

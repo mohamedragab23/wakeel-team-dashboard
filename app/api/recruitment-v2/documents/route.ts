@@ -4,26 +4,38 @@
  * GET ?candidateId=: the candidate's uploaded documents + the papers
  * checklist status (complete / which papers are missing, with Arabic
  * labels). Manager: his governorate's candidates only. Admin: all.
+ * GET ?search=: P2-14 — find candidates by name/phone (scoped the same
+ * way) and return id + name + phone + governorate matches; the page
+ * then loads the chosen candidate's docs by candidateId.
  *
- * POST (multipart): upload one paper photo into the CONFIRMED Drive folder
- * «مستندات المرشحين» (ID 1gI49sZuhpNnqrV_DHveffgpx8pC3Vk9u) — never to
- * Sheets, never base64. A Drive 403 surfaces a clear message that the
- * folder must be shared with the dashboard's service account as Editor.
+ * POST (multipart): upload one paper photo into the documents folder
+ * «مستندات المرشحين» (default ID 1gI49sZuhpNnqrV_DHveffgpx8pC3Vk9u,
+ * overridable with RECRUITMENT_DOCUMENTS_FOLDER_ID — see
+ * lib/recruitmentV2/config.ts) — never to Sheets, never base64. A Drive
+ * 403 surfaces a clear message that the folder must be shared with the
+ * dashboard's service account as Editor.
  * Papers must be complete before lecture registration except with a
  * Mohamed exception (Phase 1 engine rule — enforced at lecture time,
  * not here). Receipts: exactly the 10,000 EGP amanah receipt (Mohamed
  * 2026-11-30 20:43 — same receipt signed twice, 20,000 total); any other
  * amount is rejected at upload.
  *
- * Role: recruitment_manager (scoped) or admin.
+ * Role: recruitment_manager (scoped) or admin. POST additionally accepts
+ * an advertising_girl — but ONLY for candidates she entered herself
+ * (sourceGirl = her code, col 52): the intake form uploads the girl's
+ * photos through this same endpoint after creating the candidate, so
+ * the papers checklist shows girl-uploaded docs as already present and
+ * the manager uploads only the still-missing papers at the office.
+ * GET stays manager/admin only.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { extractBearerToken } from '@/lib/requestAuth';
 import { verifyToken } from '@/lib/auth';
-import { assertRecruitmentApiAccess } from '@/lib/recruitment/recruitmentAuth';
+import { assertRecruitmentApiAccess, assertAdvertisingGirlApiAccess } from '@/lib/recruitment/recruitmentAuth';
 import {
   buildChecklistFromDocs,
+  searchCandidatesForDocuments,
   uploadDocumentPhoto,
   type CandidateDoc,
 } from '@/lib/recruitmentV2/documents';
@@ -32,11 +44,12 @@ import {
   papersComplete,
   PAPER_TYPE_LABELS_AR,
   PAPER_TYPES,
+  isLicenseRequired,
   type PaperType,
 } from '@/lib/recruitmentV2/papers';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import { RECEIPT_AMANAH_AMOUNT_EGP } from '@/lib/recruitmentV2/config';
-import { getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
+import { CANDIDATE_V2_COLS, getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
 import { RecruitmentV2Error } from '@/lib/recruitmentV2/errors';
 
 export const dynamic = 'force-dynamic';
@@ -62,6 +75,35 @@ async function requireManagerOrAdmin(request: NextRequest): Promise<
 }
 
 const GOVERNORATE_COL = 24;
+const VEHICLE_COL = 22;
+const VEHICLE_PLAN_COL = CANDIDATE_V2_COLS.vehiclePlan;
+
+/**
+ * POST auth: manager/admin as before, plus an advertising girl uploading
+ * for a candidate she entered herself. GET keeps requireManagerOrAdmin.
+ */
+async function requireUploadAccess(request: NextRequest): Promise<
+  | { ok: true; decoded: Decoded }
+  | { ok: false; response: NextResponse }
+> {
+  const token = extractBearerToken(request);
+  if (!token) {
+    return { ok: false, response: NextResponse.json({ success: false, error: 'غير مصرح' }, { status: 401 }) };
+  }
+  const decoded = verifyToken(token) as Decoded | null;
+  if (decoded?.role === 'advertising_girl') {
+    const denied = await assertAdvertisingGirlApiAccess(decoded);
+    if (denied) return { ok: false, response: denied };
+    return { ok: true, decoded: decoded as Decoded };
+  }
+  const denied = await assertRecruitmentApiAccess(decoded);
+  if (denied) return { ok: false, response: denied };
+  const role = decoded?.role ?? '';
+  if (role !== 'admin' && role !== 'recruitment_manager') {
+    return { ok: false, response: NextResponse.json({ success: false, error: 'مسئول التعيينات أو الأدمن فقط' }, { status: 403 }) };
+  }
+  return { ok: true, decoded: decoded as Decoded };
+}
 
 async function assertCandidateInScope(
   store: ReturnType<typeof getRecruitmentV2Store>,
@@ -81,6 +123,14 @@ async function assertCandidateInScope(
       return { ok: false, response: NextResponse.json({ success: false, error: 'هذا المرشح مش من محافظتك' }, { status: 403 }) };
     }
   }
+  if (decoded.role === 'advertising_girl') {
+    // A girl uploads only for candidates she entered herself (the
+    // intake form uploads right after creating the candidate).
+    const sourceGirl = String(row[CANDIDATE_V2_COLS.sourceGirl] ?? '').trim();
+    if (!decoded.code || sourceGirl !== String(decoded.code).trim()) {
+      return { ok: false, response: NextResponse.json({ success: false, error: 'المتقدم ده مش من إدخالاتك — ارفعي صور المتقدمين اللي سجلتيهم بس' }, { status: 403 }) };
+    }
+  }
   return { ok: true };
 }
 
@@ -88,6 +138,21 @@ export async function GET(request: NextRequest) {
   const auth = await requireManagerOrAdmin(request);
   if (!auth.ok) return auth.response;
   try {
+    // P2-14: search by name/phone — returns scoped matches (id + name +
+    // phone + governorate); the page then loads a candidate's docs by id.
+    // A manager only ever sees his governorate's candidates (same scope
+    // rule as the candidateId lookup below); admin sees all.
+    const search = String(request.nextUrl.searchParams.get('search') ?? '').trim();
+    if (search) {
+      const store = getRecruitmentV2Store();
+      const rows = await store.listCandidateRows();
+      const isManager = auth.decoded.role === 'recruitment_manager';
+      const gov = String(auth.decoded.dataZone ?? '').trim();
+      const matches = searchCandidatesForDocuments(rows, search, (g) =>
+        isManager ? Boolean(gov) && canManagerAccessCandidate(gov, g) : true
+      ).slice(0, 20);
+      return NextResponse.json({ success: true, data: { matches } });
+    }
     const candidateId = String(request.nextUrl.searchParams.get('candidateId') ?? '').trim();
     if (!candidateId) {
       return NextResponse.json({ success: false, error: 'candidateId مطلوب' }, { status: 400 });
@@ -99,16 +164,18 @@ export async function GET(request: NextRequest) {
     const row = rows.find((r) => String(r[0] ?? '').trim() === candidateId);
     const docs = await store.listDocs(candidateId);
     const checklist = buildChecklistFromDocs(docs);
-    const missing = missingPapers(checklist);
+    const vehicleType = String(row?.[VEHICLE_COL] ?? '');
+    const vehiclePlan = String(row?.[VEHICLE_PLAN_COL] ?? '');
+    const missing = missingPapers(checklist, vehicleType, vehiclePlan);
     return NextResponse.json({
       success: true,
       data: {
         candidateId,
         candidate: row
-          ? { fullName: String(row[1] ?? ''), phone: String(row[2] ?? ''), governorate: String(row[24] ?? '') }
+          ? { fullName: String(row[1] ?? ''), phone: String(row[2] ?? ''), governorate: String(row[24] ?? ''), vehicleType, vehiclePlan }
           : null,
         docs,
-        papersComplete: papersComplete(checklist),
+        papersComplete: papersComplete(checklist, vehicleType, vehiclePlan),
         missing,
         missingLabelsAr: missing.map((m) => PAPER_TYPE_LABELS_AR[m]),
       },
@@ -120,7 +187,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireManagerOrAdmin(request);
+  const auth = await requireUploadAccess(request);
   if (!auth.ok) return auth.response;
   try {
     const form = await request.formData();
@@ -133,6 +200,21 @@ export async function POST(request: NextRequest) {
     const store = getRecruitmentV2Store();
     const scope = await assertCandidateInScope(store, auth.decoded, candidateId);
     if (!scope.ok) return scope.response;
+
+    // License is required only for motorcycle riders — refuse a license
+    // upload for bicycle and rent/installments riders instead of storing
+    // a doc the gate will ignore (vehiclePlan decides when recorded,
+    // vehicleType is the legacy fallback).
+    const rows = await store.listCandidateRows();
+    const candidateRow = rows.find((r) => String(r[0] ?? '').trim() === candidateId);
+    const vehicleType = String(candidateRow?.[VEHICLE_COL] ?? '');
+    const vehiclePlan = String(candidateRow?.[VEHICLE_PLAN_COL] ?? '');
+    if (
+      (docType === 'license_front' || docType === 'license_back') &&
+      !isLicenseRequired(vehiclePlan, vehicleType)
+    ) {
+      throw new RecruitmentV2Error('الرخصة مطلوبة للموتوسيكل بس — المرشح ده مش هيشتغل بموتوسيكل ملكه دلوقتي فمش محتاج رخصة');
+    }
 
     const photo = form.get('photo');
     if (!photo || typeof photo === 'string') {
@@ -187,12 +269,12 @@ export async function POST(request: NextRequest) {
 
     const docs = await store.listDocs(candidateId);
     const checklist = buildChecklistFromDocs(docs);
-    const missing = missingPapers(checklist);
+    const missing = missingPapers(checklist, vehicleType, vehiclePlan);
     return NextResponse.json({
       success: true,
       data: {
         doc,
-        papersComplete: papersComplete(checklist),
+        papersComplete: papersComplete(checklist, vehicleType, vehiclePlan),
         missing,
         missingLabelsAr: missing.map((m) => PAPER_TYPE_LABELS_AR[m]),
       },

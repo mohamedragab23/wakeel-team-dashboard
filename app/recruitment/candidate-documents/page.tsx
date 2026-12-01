@@ -4,14 +4,25 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { authFetch } from '@/lib/authFetch';
 
 const PAPER_TYPES = [
-  { type: 'id_card', label: 'بطاقة الرقم القومي' },
-  { type: 'license', label: 'رخصة القيادة' },
+  { type: 'id_card_front', label: 'بطاقة الرقم القومي — الوجه' },
+  { type: 'id_card_back', label: 'بطاقة الرقم القومي — الظهر' },
+  { type: 'license_front', label: 'رخصة القيادة — الوجه (للموتوسيكل فقط)' },
+  { type: 'license_back', label: 'رخصة القيادة — الظهر (للموتوسيكل فقط)' },
   { type: 'uniform_selfie', label: 'صورة باليونيفورم (سيلفي)' },
   { type: 'white_background_photo', label: 'صورة خلفية بيضاء' },
   { type: 'insurance_declaration', label: 'إقرار التأمين ضد الحوادث (ببيانات الأهل)' },
   { type: 'receipt', label: 'إيصال أمانة 10,000 جنيه (نفس الإيصال مرتين = 20,000)' },
   { type: 'nda_pledge', label: 'تعهد عدم النشر بعلامة طلبات / اليونيفورم' },
+  { type: 'social_media_papers', label: 'أوراق السوشيال ميديا' },
 ] as const;
+
+/** Legacy rows ('id_card' / 'license') count as the front side (P1-6 compat). */
+const LEGACY_TO_FRONT: Record<string, string> = {
+  id_card: 'id_card_front',
+  license: 'license_front',
+};
+
+const isLicenseType = (t: string) => t === 'license_front' || t === 'license_back';
 
 type DocRow = {
   docId: string;
@@ -25,7 +36,15 @@ type DocRow = {
 export default function CandidateDocumentsPage() {
   const [candidateId, setCandidateId] = useState('');
   const [candidateInput, setCandidateInput] = useState('');
-  const [candidate, setCandidate] = useState<{ fullName: string; phone: string; governorate: string } | null>(null);
+  // P2-14: search by name/phone (the page used to accept only a pasted
+  // candidateId). Results are picked to load that candidate's docs.
+  const [searchInput, setSearchInput] = useState('');
+  const [searchResults, setSearchResults] = useState<
+    Array<{ candidateId: string; fullName: string; phone: string; governorate: string }>
+  >([]);
+  const [searching, setSearching] = useState(false);
+  const [searchDone, setSearchDone] = useState(false);
+  const [candidate, setCandidate] = useState<{ fullName: string; phone: string; governorate: string; vehicleType?: string; vehiclePlan?: string } | null>(null);
   const [docs, setDocs] = useState<DocRow[]>([]);
   const [complete, setComplete] = useState(false);
   const [missingLabels, setMissingLabels] = useState<string[]>([]);
@@ -33,7 +52,7 @@ export default function CandidateDocumentsPage() {
   const [error, setError] = useState('');
   const [okMsg, setOkMsg] = useState('');
 
-  const [docType, setDocType] = useState<string>('id_card');
+  const [docType, setDocType] = useState<string>('id_card_front');
   const [amountEgp, setAmountEgp] = useState('10000');
   const [dateIso, setDateIso] = useState('');
   const [familyCount, setFamilyCount] = useState('');
@@ -66,6 +85,25 @@ export default function CandidateDocumentsPage() {
       void load(id);
     }
   }, [load]);
+
+  async function runSearch(q: string) {
+    const query = q.trim();
+    if (!query) return;
+    setSearching(true);
+    setSearchDone(false);
+    setError('');
+    try {
+      const res = await authFetch(`/api/recruitment-v2/documents?search=${encodeURIComponent(query)}`);
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'تعذر البحث');
+      setSearchResults(json.data.matches || []);
+      setSearchDone(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'حدث خطأ');
+    } finally {
+      setSearching(false);
+    }
+  }
 
   async function submitUpload(e: React.FormEvent) {
     e.preventDefault();
@@ -105,7 +143,22 @@ export default function CandidateDocumentsPage() {
     }
   }
 
-  const docsByType = (type: string) => docs.filter((d) => d.docType === type);
+  const docsByType = (type: string) =>
+    docs.filter((d) => d.docType === type || LEGACY_TO_FRONT[d.docType] === type);
+
+  // License is required only for motorcycle riders: the recorded
+  // vehiclePlan (col 57) decides when present — bicycle and
+  // rent/installments riders need no license; vehicleType (col 22) is
+  // the legacy fallback for rows without a plan.
+  const vehiclePlan = String(candidate?.vehiclePlan ?? '').trim();
+  const isBicycle = String(candidate?.vehicleType ?? '').trim() === 'عجلة';
+  const needsLicense = vehiclePlan
+    ? vehiclePlan === 'موتوسيكل'
+    : !isBicycle;
+  const visiblePaperTypes = PAPER_TYPES.filter((p) => needsLicense || !isLicenseType(p.type));
+  useEffect(() => {
+    if (!needsLicense && isLicenseType(docType)) setDocType('id_card_front');
+  }, [needsLicense, docType]);
 
   return (
     <div dir="rtl" lang="ar" className="space-y-4">
@@ -129,6 +182,51 @@ export default function CandidateDocumentsPage() {
         <button type="submit" className="rounded-lg bg-white/10 px-4 py-2 text-sm font-bold">عرض</button>
       </form>
 
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void runSearch(searchInput);
+        }}
+        className="flex gap-2"
+      >
+        <input
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          className="flex-1 rounded-lg bg-black/30 border border-white/10 px-3 py-2 text-sm"
+          placeholder="أو ابحث بالاسم أو رقم الهاتف"
+        />
+        <button type="submit" disabled={searching} className="rounded-lg bg-white/10 px-4 py-2 text-sm font-bold disabled:opacity-50">
+          {searching ? 'جارٍ البحث…' : 'بحث'}
+        </button>
+      </form>
+
+      {searchDone ? (
+        <div className="rounded-xl border border-[rgba(255,255,255,0.10)] p-3">
+          {searchResults.length === 0 ? (
+            <p className="text-sm opacity-70">لا توجد نتائج مطابقة — جرّب الاسم أو رقم الهاتف، أو الصق معرّف المرشح فوق.</p>
+          ) : (
+            <ul className="divide-y divide-white/5">
+              {searchResults.map((m) => (
+                <li key={m.candidateId}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCandidateInput(m.candidateId);
+                      void load(m.candidateId);
+                    }}
+                    className="w-full text-right py-2 hover:bg-white/5 rounded px-1"
+                  >
+                    <span className="font-bold text-sm">{m.fullName}</span>
+                    <span className="text-sm opacity-70" dir="ltr"> — {m.phone}</span>
+                    <span className="text-sm opacity-70"> — {m.governorate}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+
       {loading && !candidate ? <p>جاري التحميل…</p> : null}
 
       {candidate ? (
@@ -136,7 +234,13 @@ export default function CandidateDocumentsPage() {
           <section className="rounded-xl border border-[rgba(255,255,255,0.10)] p-4">
             <h2 className="font-bold">{candidate.fullName}</h2>
             <p className="text-sm opacity-70" dir="ltr">{candidate.phone}</p>
-            <p className="text-sm opacity-70">{candidate.governorate}</p>
+            <p className="text-sm opacity-70">{candidate.governorate}{candidate.vehicleType ? ` — ${candidate.vehicleType}` : ''}{candidate.vehiclePlan ? ` — ${candidate.vehiclePlan}` : ''}</p>
+            {isBicycle ? (
+              <p className="text-sm text-cyan-300 mt-1">شغال بعجلة — الرخصة مش مطلوبة، البطاقة بس (وجه وظهر).</p>
+            ) : null}
+            {!needsLicense && !isBicycle && vehiclePlan ? (
+              <p className="text-sm text-cyan-300 mt-1">معهوش مركبة لسه ({vehiclePlan}) — الرخصة مش مطلوبة دلوقتي، هتتحدد لما يستلم مركبة.</p>
+            ) : null}
             <p className="mt-2 text-sm">
               الورق:{' '}
               {complete ? (
@@ -156,7 +260,7 @@ export default function CandidateDocumentsPage() {
               <label className="grid gap-1 text-sm">
                 نوع المستند
                 <select value={docType} onChange={(e) => setDocType(e.target.value)} className="rounded-lg bg-black/30 border border-white/10 px-3 py-2">
-                  {PAPER_TYPES.map((p) => (
+                  {visiblePaperTypes.map((p) => (
                     <option key={p.type} value={p.type}>{p.label}</option>
                   ))}
                 </select>
@@ -192,7 +296,7 @@ export default function CandidateDocumentsPage() {
 
           <section className="rounded-xl border border-[rgba(255,255,255,0.10)] p-4">
             <h2 className="font-bold mb-3">المستندات المرفوعة ({docs.length})</h2>
-            {PAPER_TYPES.map((p) => {
+            {visiblePaperTypes.map((p) => {
               const list = docsByType(p.type);
               return (
                 <div key={p.type} className="py-2 border-b border-white/5 last:border-0">

@@ -20,6 +20,7 @@
 import {
   EquipmentV2Error,
   priceBreakdown,
+  type AdminPricingSnapshot,
   type BagType,
   type DeliveryKind,
 } from './pricing';
@@ -44,6 +45,16 @@ export type DeliveryRecord = {
   securityPaidUpfront: boolean;
   /** True ONLY for a free bag replacement at Talabat itself (no El Wakeel liability). */
   isFreeTalabatReplacement: boolean;
+  /**
+   * Delivered quantities (P1-8). Defaults are the fixed package:
+   * 1 bag + 2 t-shirts, no jackets. containerKind records whether the
+   * bag is a pouch ('bag') or a box ('box') — same price either way.
+   * A free Talabat replacement is bag-only: tshirtCount/jacketCount are 0.
+   */
+  bagCount: number;
+  containerKind: 'bag' | 'box';
+  tshirtCount: number;
+  jacketCount: number;
   /** Cash the rider paid at delivery time, in piasters. */
   cashPaidPiasters: number;
   /** Rider activation date (YYYY-MM-DD) — deductions start from the next cycle after it. */
@@ -78,9 +89,40 @@ export type DeliveryInput = {
   activationDateIso: string;
   photoDriveFileId?: string | null;
   photoDriveFileName?: string | null;
+  /**
+   * Delivered quantities (P1-8, all optional — defaults are the fixed
+   * package: 1 bag + 2 t-shirts, no jackets). containerKind 'bag' (pouch)
+   * or 'box'. A free Talabat replacement is bag-only: t-shirt/jacket
+   * counts are forced to 0 when it is recorded.
+   */
+  bagCount?: number;
+  containerKind?: 'bag' | 'box';
+  tshirtCount?: number;
+  jacketCount?: number;
 };
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Resolve the delivered quantities of an input to concrete counts
+ * (defaults = the fixed package: 1 bag + 2 t-shirts, no jackets).
+ * A free Talabat replacement is bag-only — t-shirt/jacket counts are
+ * forced to 0 because Talabat replaces just the bag.
+ */
+export function resolveDeliveryQuantities(input: Pick<DeliveryInput, 'bagCount' | 'containerKind' | 'tshirtCount' | 'jacketCount' | 'isFreeTalabatReplacement'>): {
+  bagCount: number;
+  containerKind: 'bag' | 'box';
+  tshirtCount: number;
+  jacketCount: number;
+} {
+  const isFree = input.isFreeTalabatReplacement === true;
+  return {
+    bagCount: input.bagCount ?? 1,
+    containerKind: input.containerKind ?? 'bag',
+    tshirtCount: isFree ? 0 : (input.tshirtCount ?? 2),
+    jacketCount: isFree ? 0 : (input.jacketCount ?? 0),
+  };
+}
 
 /** Rider codes are stored without leading zeros (matches the repo's rider-code normalization). */
 export function normalizeDeliveryRiderCode(code: unknown): string {
@@ -97,8 +139,17 @@ function isValidIsoDate(v: string): boolean {
  * Validate a delivery input. Returns a list of Arabic error messages
  * (empty = valid). Photo proof is required for paid deliveries; a free
  * Talabat replacement needs no El Wakeel photo proof.
+ *
+ * `pricing` is the Admin-sheet snapshot when the caller resolved it
+ * (the deliveries route does, so a jacket delivery is priced from the
+ * Admin jacket price at recording time). Without it the engine defaults
+ * apply — and a jacket delivery is rejected, because the defaults carry
+ * no jacket price (fail closed; the price is set in شيت أسعار المعدات).
  */
-export function validateDeliveryInput(input: DeliveryInput): string[] {
+export function validateDeliveryInput(
+  input: DeliveryInput,
+  pricing?: AdminPricingSnapshot,
+): string[] {
   const errors: string[] = [];
   if (!input || typeof input !== 'object') return ['بيانات التسليم غير صالحة'];
   if (!normalizeDeliveryRiderCode(input.riderCode)) errors.push('كود الطيار مطلوب');
@@ -109,6 +160,29 @@ export function validateDeliveryInput(input: DeliveryInput): string[] {
   }
   if (input.deliveryKind !== undefined && input.deliveryKind !== 'new' && input.deliveryKind !== 'replacement') {
     errors.push('نوع التسليم لازم يكون جديد أو تبديل');
+  }
+  // Quantities (P1-8): whole items, never negative; at least one item
+  // on a paid delivery; a free Talabat replacement is a bag replacement
+  // (bagCount >= 1) — t-shirts/jackets are forced to 0 for it on record.
+  const quantities = resolveDeliveryQuantities(input);
+  for (const [field, value] of [
+    ['عدد الشنط', quantities.bagCount],
+    ['عدد التيشيرتات', quantities.tshirtCount],
+    ['عدد الجواكت', quantities.jacketCount],
+  ] as const) {
+    if (!Number.isInteger(value) || value < 0) {
+      errors.push(`${field} لازم يكون عدد صحيح (0 أو أكثر)`);
+    }
+  }
+  if (input.containerKind !== undefined && input.containerKind !== 'bag' && input.containerKind !== 'box') {
+    errors.push('نوع الحاوية لازم يكون شنطة أو بوكس');
+  }
+  const isFree = input.isFreeTalabatReplacement === true;
+  if (isFree && quantities.bagCount < 1) {
+    errors.push('الاستبدال المجاني من طلبات لازم يكون لشنطة واحدة على الأقل');
+  }
+  if (!isFree && quantities.bagCount + quantities.tshirtCount + quantities.jacketCount < 1) {
+    errors.push('التسليم لازم يشمل صنف واحد على الأقل (شنطة أو تيشيرت أو جاكيت)');
   }
   if (typeof input.securityPaidUpfront !== 'boolean') {
     errors.push('حدد هل دفع الطيار الـ 100 جنيه استعلام أمني كاش عند التعيين');
@@ -124,7 +198,6 @@ export function validateDeliveryInput(input: DeliveryInput): string[] {
   if (!isValidIsoDate(String(input.activationDateIso ?? ''))) {
     errors.push('تاريخ التفعيل لازم يكون بصيغة YYYY-MM-DD');
   }
-  const isFree = input.isFreeTalabatReplacement === true;
   if (!isFree && !String(input.photoDriveFileId ?? '').trim()) {
     errors.push('صورة إثبات التسليم مطلوبة');
   }
@@ -139,7 +212,13 @@ export function validateDeliveryInput(input: DeliveryInput): string[] {
         securityPaidUpfront: input.securityPaidUpfront === true,
         isFreeTalabatReplacement: isFree,
         deliveryKind: input.deliveryKind ?? 'new',
-      });
+        // Quantities price the liability (P1-8): the cash cap is checked
+        // against the quantity-priced total, not the fixed 900/800.
+        bagCount: quantities.bagCount,
+        containerKind: quantities.containerKind,
+        tshirtCount: quantities.tshirtCount,
+        jacketCount: quantities.jacketCount,
+      }, pricing);
       if (!isFree && Number.isInteger(input.cashPaidEgp) && input.cashPaidEgp * 100 > breakdown.totalPiasters) {
         errors.push(
           `المبلغ المدفوع كاش (${input.cashPaidEgp} جنيه) أكبر من إجمالي العهدة (${breakdown.totalPiasters / 100} جنيه)`,
@@ -162,14 +241,16 @@ export function buildDeliveryRecord(
   recorder: { userId: string; name: string; role: ActorRole },
   deliveryId: string,
   nowIso: string = new Date().toISOString(),
+  pricing?: AdminPricingSnapshot,
 ): DeliveryRecord {
-  const errors = validateDeliveryInput(input);
+  const errors = validateDeliveryInput(input, pricing);
   if (errors.length) {
     throw new EquipmentV2Error(errors.join('؛ '));
   }
   if (!deliveryId || typeof deliveryId !== 'string') {
     throw new EquipmentV2Error('deliveryId is required');
   }
+  const quantities = resolveDeliveryQuantities(input);
   return {
     deliveryId,
     riderCode: normalizeDeliveryRiderCode(input.riderCode),
@@ -180,6 +261,10 @@ export function buildDeliveryRecord(
     deliveryKind: input.deliveryKind ?? 'new',
     securityPaidUpfront: input.securityPaidUpfront,
     isFreeTalabatReplacement: input.isFreeTalabatReplacement === true,
+    bagCount: quantities.bagCount,
+    containerKind: quantities.containerKind,
+    tshirtCount: quantities.tshirtCount,
+    jacketCount: quantities.jacketCount,
     cashPaidPiasters: input.cashPaidEgp * 100,
     activationDateIso: input.activationDateIso,
     photoDriveFileId: String(input.photoDriveFileId ?? '').trim() || null,
@@ -208,10 +293,22 @@ export function deliveryToLiabilityInput(
     securityPaidUpfront: record.securityPaidUpfront,
     isFreeTalabatReplacement: record.isFreeTalabatReplacement,
     cashPaidAtDeliveryPiasters: record.cashPaidPiasters,
+    // Quantities price the liability (P1-8) — the approve route resolves
+    // the Admin snapshot, so jackets price from the Admin jacket price.
+    bagCount: record.bagCount,
+    containerKind: record.containerKind,
+    tshirtCount: record.tshirtCount,
+    jacketCount: record.jacketCount,
   };
 }
 
-/** Sheet columns for the V2 deliveries tab (explicit order, versioned). */
+/** Sheet columns for the V2 deliveries tab (explicit order, versioned).
+ * The 4 quantity columns (P1-8) are APPENDED at the end — never inserted
+ * mid-row — so rows written before them still parse (missing cells read
+ * as the fixed-package defaults). NOTE: the live header row of
+ * تسليمات_معدات_V2 does NOT gain these headers by itself (there is no
+ * V2 ensure-function); add bagCount, containerKind, tshirtCount,
+ * jacketCount to the header row once, by hand, on first run. */
 export const V2_DELIVERY_HEADERS = [
   'deliveryId',
   'riderCode',
@@ -236,6 +333,10 @@ export const V2_DELIVERY_HEADERS = [
   'decidedByUserId',
   'decidedAtIso',
   'decisionReason',
+  'bagCount',
+  'containerKind',
+  'tshirtCount',
+  'jacketCount',
 ] as const;
 
 export function deliveryRecordToRow(record: DeliveryRecord): unknown[] {
@@ -263,6 +364,10 @@ export function deliveryRecordToRow(record: DeliveryRecord): unknown[] {
     record.decidedByUserId ?? '',
     record.decidedAtIso ?? '',
     record.decisionReason ?? '',
+    record.bagCount,
+    record.containerKind,
+    record.tshirtCount,
+    record.jacketCount,
   ];
 }
 
@@ -272,6 +377,16 @@ export function deliveryRecordFromRow(row: unknown[]): DeliveryRecord | null {
   const status = cell(16) as DeliveryStatus;
   const validStatus: DeliveryStatus[] =
     ['pending_approval', 'approved', 'approved_no_liability', 'rejected'];
+  const num = (i: number, fallback: number): number => {
+    const raw = cell(i);
+    if (raw === '') return fallback;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : fallback;
+  };
+  // Quantity columns (P1-8, cols 23–26): rows written before them have
+  // no cells — read as the fixed-package defaults (1 bag + 2 t-shirts).
+  // A free Talabat replacement is bag-only (0 t-shirts / 0 jackets).
+  const isFreeRow = cell(8) === '1';
   const record: DeliveryRecord = {
     deliveryId: cell(0),
     riderCode: cell(1),
@@ -281,7 +396,11 @@ export function deliveryRecordFromRow(row: unknown[]): DeliveryRecord | null {
     bagType: cell(5) === 'bicycle' ? 'bicycle' : 'motorcycle',
     deliveryKind: cell(6) === 'replacement' ? 'replacement' : 'new',
     securityPaidUpfront: cell(7) === '1',
-    isFreeTalabatReplacement: cell(8) === '1',
+    isFreeTalabatReplacement: isFreeRow,
+    bagCount: num(23, 1),
+    containerKind: cell(24) === 'box' ? 'box' : 'bag',
+    tshirtCount: isFreeRow ? num(25, 0) : num(25, 2),
+    jacketCount: num(26, 0),
     cashPaidPiasters: Number(cell(9)) || 0,
     activationDateIso: cell(10),
     photoDriveFileId: cell(11) || null,

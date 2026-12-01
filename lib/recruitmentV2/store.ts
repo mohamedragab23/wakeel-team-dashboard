@@ -2,8 +2,8 @@
  * Recruitment V2 — Sheets store (Phase 2).
  *
  * All V2 recruitment data lives in the SAME production sheet (Mohamed's
- * rule): the 3 new V2 tabs + the 5 append-only columns at the end of
- * مرشحين_التعيين (cols 53–57, BA:BE). Nothing here touches any existing
+ * rule): the 3 new V2 tabs + the 6 append-only columns at the end of
+ * مرشحين_التعيين (cols 53–58, BA:BF). Nothing here touches any existing
  * tab, column, or row — appends only, plus targeted cell updates on the
  * candidate row itself (contact/appointment/papers status).
  *
@@ -187,13 +187,22 @@ export const V2_FUNNEL_EVENT_HEADERS = [
   'createdAtIso',
 ] as const;
 
-/** Column indexes (0-based) of the 5 append-only V2 columns on مرشحين_التعيين. */
+/** Column indexes (0-based) of the 6 append-only V2 columns on مرشحين_التعيين. */
 export const CANDIDATE_V2_COLS = {
   sourceGirl: 52,
   sourceAdId: 53,
   appointmentDate: 54,
   appointmentStatus: 55,
   papersStatus: 56,
+  /**
+   * Vehicle plan (2026-12-01): what the rider will work with —
+   * 'موتوسيكل' | 'عجلة' | 'معهوش وعايز يأجر' | 'معهوش وعايز يقسّط'
+   * (see vehiclePlan.ts). Append-only, at the end — never insert
+   * mid-row. The header is applied by ensureCandidatesSheet()
+   * (lib/recruitment/recruitmentService.ts), which writes the legacy
+   * CANDIDATE_HEADERS + these V2 headers as the sheet's header row.
+   */
+  vehiclePlan: 57,
 } as const;
 
 export const CANDIDATE_V2_HEADERS = [
@@ -202,6 +211,7 @@ export const CANDIDATE_V2_HEADERS = [
   'appointmentDate',
   'appointmentStatus',
   'papersStatus',
+  'vehiclePlan',
 ] as const;
 
 export type Ad = {
@@ -286,13 +296,14 @@ export function funnelEventFromRow(row: unknown[]): FunnelEvent | null {
   };
 }
 
-/** A candidate row as stored (52 legacy cols + the 5 V2 cols). */
-export function candidateRow57(candidate: Candidate, v2: {
+/** A candidate row as stored (52 legacy cols + the 6 V2 cols). */
+export function candidateRow58(candidate: Candidate, v2: {
   sourceGirl?: string;
   sourceAdId?: string;
   appointmentDate?: string;
   appointmentStatus?: string;
   papersStatus?: string;
+  vehiclePlan?: string;
 }): string[] {
   return [
     ...candidateToRow(candidate),
@@ -301,6 +312,7 @@ export function candidateRow57(candidate: Candidate, v2: {
     v2.appointmentDate ?? '',
     v2.appointmentStatus ?? '',
     v2.papersStatus ?? '',
+    v2.vehiclePlan ?? '',
   ];
 }
 
@@ -314,10 +326,10 @@ export type RecruitmentV2Store = {
   listAllDocs(): Promise<CandidateDoc[]>;
   appendDoc(doc: CandidateDoc): Promise<void>;
   listCandidates(): Promise<Candidate[]>;
-  /** Raw 57-column candidate rows (header skipped) — includes the 5 V2 cols the legacy parser does not read. */
+  /** Raw 58-column candidate rows (header skipped) — includes the 6 V2 cols the legacy parser does not read. */
   listCandidateRows(): Promise<string[][]>;
-  /** Append a full 57-column candidate row (intake). */
-  appendCandidateRow(row57: string[]): Promise<void>;
+  /** Append a full 58-column candidate row (intake). */
+  appendCandidateRow(row58: string[]): Promise<void>;
   /** Patch cells of one candidate row by 0-based column index. */
   updateCandidateCells(candidateId: string, cells: Record<number, string>): Promise<void>;
   /** Append one notification row to إشعارات_التعيين (targetRole recruitment_manager). */
@@ -381,8 +393,8 @@ export class InMemoryRecruitmentV2Store implements RecruitmentV2Store {
   async listCandidateRows(): Promise<string[][]> {
     return this.candidateRows.map((r) => [...r]);
   }
-  async appendCandidateRow(row57: string[]): Promise<void> {
-    this.candidateRows.push([...row57]);
+  async appendCandidateRow(row58: string[]): Promise<void> {
+    this.candidateRows.push([...row58]);
   }
   async updateCandidateCells(candidateId: string, cells: Record<number, string>): Promise<void> {
     const idx = this.candidateRows.findIndex((r) => String(r[0] ?? '').trim() === candidateId);
@@ -600,14 +612,14 @@ export class SheetsRecruitmentV2Store implements RecruitmentV2Store {
     return out;
   }
   async listCandidateRows(): Promise<string[][]> {
-    const rows = await this.readValues(`${SHEET_CANDIDATES}!A:BE`);
+    const rows = await this.readValues(`${SHEET_CANDIDATES}!A:BF`);
     return rows.slice(1).map((r) => (r as unknown[]).map((c) => String(c ?? '')));
   }
-  async appendCandidateRow(row57: string[]): Promise<void> {
-    await this.appendValues(`${SHEET_CANDIDATES}!A:BE`, [row57]);
+  async appendCandidateRow(row58: string[]): Promise<void> {
+    await this.appendValues(`${SHEET_CANDIDATES}!A:BF`, [row58]);
   }
   async updateCandidateCells(candidateId: string, cells: Record<number, string>): Promise<void> {
-    const rows = await this.readValues(`${SHEET_CANDIDATES}!A:BE`);
+    const rows = await this.readValues(`${SHEET_CANDIDATES}!A:BF`);
     let sheetRow = -1;
     for (let i = 1; i < rows.length; i++) {
       if (String(rows[i]?.[0] ?? '').trim() === candidateId) {
@@ -619,13 +631,13 @@ export class SheetsRecruitmentV2Store implements RecruitmentV2Store {
       throw new RecruitmentV2Error(`المرشح ${candidateId} غير موجود`);
     }
     const row = [...(rows[sheetRow - 1] || [])];
-    while (row.length < 57) row.push('');
+    while (row.length < 58) row.push('');
     for (const [col, value] of Object.entries(cells)) row[Number(col)] = value;
     const { getSheetsClientFor } = await import('@/lib/googleSheetsAuth');
     const sheets = await getSheetsClientFor('main');
     await sheets.spreadsheets.values.update({
       spreadsheetId: this.spreadsheetId,
-      range: `${SHEET_CANDIDATES}!A${sheetRow}:BE${sheetRow}`,
+      range: `${SHEET_CANDIDATES}!A${sheetRow}:BF${sheetRow}`,
       valueInputOption: 'USER_ENTERED',
       requestBody: { values: [row] },
     });

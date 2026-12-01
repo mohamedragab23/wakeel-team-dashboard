@@ -22,6 +22,7 @@ import { getStoredUser, setStoredUser } from '@/lib/clientSession';
 const RECRUITMENT_USER_MENU = [
   { href: '/recruitment', label: 'لوحة التعيين', icon: '📊' },
   { href: '/recruitment/candidates', label: 'إدخال / متابعة المرشحين', icon: '👥' },
+  { href: '/recruitment/candidate-documents', label: 'مستندات المرشحين', icon: '📄' },
   { href: '/recruitment/equipment-v2-delivery', label: 'تسجيل تسليم معدات', icon: '📤' },
 ];
 

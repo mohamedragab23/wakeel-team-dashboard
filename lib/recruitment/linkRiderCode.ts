@@ -13,6 +13,7 @@ import {
   getCandidateById,
   updateCandidate,
 } from '@/lib/recruitment/recruitmentService';
+import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import type { Candidate } from '@/lib/recruitment/types';
 
 export type LinkRiderCodeInput = {
@@ -28,7 +29,68 @@ export type LinkRiderCodeInput = {
    */
   confirmOverwriteExistingCode?: boolean;
   actor: { code: string; name: string; role: string };
+  /**
+   * P1-4 scoping (2026-12-01): the recruitment manager's governorate(s)
+   * from his JWT dataZone (pipe-separated) — required when the actor is a
+   * recruitment_manager. The manager may link codes only for candidates
+   * in his own governorate(s).
+   */
+  actorGovernorate?: string;
+  /**
+   * P1-4 scoping: the candidate's sourceGirl (V2 col 52 on
+   * مرشحين_التعيين) — required when the actor is an advertising_girl.
+   * A girl may link codes only for entries she created herself. The
+   * legacy Candidate record carries no sourceGirl, so the API route
+   * reads it from the candidate row and passes it in.
+   */
+  candidateSourceGirl?: string;
 };
+
+/**
+ * Pure scoping decision for rider-code linking (P1-4, unit-testable):
+ * - admin: everything.
+ * - recruitment_manager: only candidates in his governorate(s)
+ *   (canManagerAccessCandidate — pipe-list aware, fail closed).
+ * - advertising_girl: only her own intake entries (candidate's sourceGirl
+ *   must equal her user id).
+ * - anyone else: never.
+ */
+export function canActorLinkRiderCode(
+  actor: { code: string; role: string; governorate?: string },
+  candidate: { governorate: string; sourceGirl?: string }
+): { allowed: boolean; error: string } {
+  const role = String(actor.role ?? '').trim();
+  if (role === 'admin') return { allowed: true, error: '' };
+  if (role === 'recruitment_manager') {
+    if (
+      canManagerAccessCandidate(
+        String(actor.governorate ?? ''),
+        String(candidate.governorate ?? '')
+      )
+    ) {
+      return { allowed: true, error: '' };
+    }
+    return {
+      allowed: false,
+      error: 'ربط كود المندوب متاح لمسئول التعيينات لمرشحي محافظته فقط',
+    };
+  }
+  if (role === 'advertising_girl') {
+    const girlId = String(actor.code ?? '').trim();
+    const sourceGirl = String(candidate.sourceGirl ?? '').trim();
+    if (girlId && sourceGirl && girlId === sourceGirl) {
+      return { allowed: true, error: '' };
+    }
+    return {
+      allowed: false,
+      error: 'ربط كود المندوب متاح لفتاة الإعلانات لإدخالاتها فقط',
+    };
+  }
+  return {
+    allowed: false,
+    error: 'ربط كود المندوب بمرشح موجود متاح للأدمن فقط',
+  };
+}
 
 export type LinkRiderCodeResult =
   | {
@@ -48,11 +110,30 @@ export type LinkRiderCodeResult =
 export async function linkCandidateToAuthoritativeRiderCode(
   input: LinkRiderCodeInput
 ): Promise<LinkRiderCodeResult> {
-  if (input.actor.role !== 'admin') {
+  const role = String(input.actor.role ?? '').trim();
+  // Fail closed BEFORE any Sheets read when the scoping inputs a role
+  // needs are missing: a manager without a governorate and a girl without
+  // the candidate's sourceGirl can never be scoped, so they are refused
+  // here (this also keeps the no-Sheets unit tests working).
+  if (role !== 'admin' && role !== 'recruitment_manager' && role !== 'advertising_girl') {
     return {
       ok: false,
       code: 'FORBIDDEN',
       error: 'ربط كود المندوب بمرشح موجود متاح للأدمن فقط',
+    };
+  }
+  if (role === 'recruitment_manager' && !String(input.actorGovernorate ?? '').trim()) {
+    return {
+      ok: false,
+      code: 'FORBIDDEN',
+      error: 'ربط كود المندوب متاح لمسئول التعيينات لمرشحي محافظته فقط',
+    };
+  }
+  if (role === 'advertising_girl' && input.candidateSourceGirl === undefined) {
+    return {
+      ok: false,
+      code: 'FORBIDDEN',
+      error: 'ربط كود المندوب متاح لفتاة الإعلانات لإدخالاتها فقط',
     };
   }
 
@@ -82,6 +163,23 @@ export async function linkCandidateToAuthoritativeRiderCode(
   const candidate = await getCandidateById(input.candidateId);
   if (!candidate) {
     return { ok: false, code: 'CANDIDATE_NOT_FOUND', error: 'المرشح غير موجود' };
+  }
+
+  // P1-4 scope check (after the candidate is loaded — the governorate is
+  // on the candidate record; the girl's sourceGirl comes from the route).
+  const scope = canActorLinkRiderCode(
+    {
+      code: input.actor.code,
+      role,
+      governorate: input.actorGovernorate,
+    },
+    {
+      governorate: String(candidate.governorate ?? ''),
+      sourceGirl: input.candidateSourceGirl,
+    }
+  );
+  if (!scope.allowed) {
+    return { ok: false, code: 'FORBIDDEN', error: scope.error };
   }
 
   const previous = String(candidate.riderCode || '').trim();

@@ -17,6 +17,21 @@
 export const DOCUMENTS_FOLDER_ID = '1gI49sZuhpNnqrV_DHveffgpx8pC3Vk9u';
 export const DOCUMENTS_FOLDER_NAME = 'مستندات المرشحين';
 
+/**
+ * Drive folder for candidate documents. Env override
+ * RECRUITMENT_DOCUMENTS_FOLDER_ID wins over the confirmed default above
+ * — same pattern as EQUIPMENT_DELIVERY_PHOTOS_FOLDER_ID in
+ * lib/equipmentV2/config.ts (getDeliveryPhotosFolderId). No folder is
+ * ever created from code: Mohamed creates the Shared Drive and the new
+ * documents folder inside it, shares it with the service account as
+ * Content Manager, and then points this variable at the new folder id.
+ * Until then the default (the existing, currently empty folder) applies
+ * and uploads fail with the clear Arabic 403 message in documents.ts.
+ */
+export function getDocumentsFolderId(): string {
+  return process.env.RECRUITMENT_DOCUMENTS_FOLDER_ID?.trim() || DOCUMENTS_FOLDER_ID;
+}
+
 /** Number of receipts a candidate's papers must contain (Mohamed: exactly two). */
 export const RECEIPTS_REQUIRED = 2;
 /**
