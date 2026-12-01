@@ -8,6 +8,7 @@ import { getStoredUser } from '@/lib/clientSession';
 const NEW_WORKFLOW_LINKS = [
   { href: '/recruitment', label: 'لوحة التعيين' },
   { href: '/recruitment/candidates', label: 'جميع المتقدمين' },
+  { href: '/recruitment/candidate-documents', label: 'مستندات المرشحين' },
   { href: '/recruitment/v2-funnel', label: 'لوحة الفانل' },
   { href: '/recruitment/v2-contacts', label: 'متابعة إدخالات البنات' },
   { href: '/recruitment/v2-lectures', label: 'المحاضرات والتفعيل' },

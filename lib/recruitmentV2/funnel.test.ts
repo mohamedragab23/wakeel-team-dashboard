@@ -7,9 +7,11 @@ import {
   appendFunnelEvent,
   buildGirlIntakeEvent,
   buildIntakeNotificationRow,
+  buildPendingDistributionNotificationRow,
   eventsForCandidate,
   funnelCounts,
   recordManagerContact,
+  shouldNotifyReactivationPendingDistribution,
   type FunnelEvent,
   type FunnelLog,
 } from './funnel';
@@ -172,5 +174,95 @@ describe('funnelCounts', () => {
   it('eventsForCandidate returns only that candidate’s events', () => {
     assert.equal(eventsForCandidate(sampleLog(), 'cand_2').length, 1);
     assert.equal(eventsForCandidate(sampleLog(), 'cand_1').length, 8);
+  });
+});
+
+describe('buildPendingDistributionNotificationRow (P1-7)', () => {
+  it('targets Mohamed (admin) with his user id, unread, in the إشعارات_التعيين columns', () => {
+    const row = buildPendingDistributionNotificationRow({
+      notificationId: 'n_pd_1',
+      candidateName: 'أحمد محمد',
+      riderCode: '652049',
+      governorate: 'الإسكندرية',
+      mohamedUserId: 'admin',
+      createdAtIso: '2026-12-01T10:00:00.000Z',
+    });
+    assert.equal(row[0], 'n_pd_1');
+    assert.equal(row[1], 'admin');
+    assert.equal(row[2], 'admin');
+    assert.ok(row[3].includes('أحمد محمد'));
+    assert.ok(row[3].includes('652049'));
+    assert.ok(row[3].includes('بانتظار التوزيع'));
+    assert.ok(row[3].includes('الإسكندرية'));
+    assert.equal(row[4], 'false');
+    assert.equal(row[5], '2026-12-01T10:00:00.000Z');
+  });
+  it('throws without rider name, rider code, or Mohamed user id', () => {
+    const base = {
+      candidateName: 'أحمد محمد',
+      riderCode: '652049',
+      mohamedUserId: 'admin',
+    };
+    assert.throws(() => buildPendingDistributionNotificationRow({ ...base, candidateName: '' }));
+    assert.throws(() => buildPendingDistributionNotificationRow({ ...base, riderCode: '' }));
+    assert.throws(() => buildPendingDistributionNotificationRow({ ...base, mohamedUserId: '' }));
+  });
+});
+
+describe('shouldNotifyReactivationPendingDistribution (P2 follow-up)', () => {
+  it('notifies once on the first equipment re-issue while undistributed', () => {
+    assert.equal(
+      shouldNotifyReactivationPendingDistribution({
+        equipmentReissued: true,
+        wasEquipmentReissued: false,
+        distributedSupervisorCode: '',
+      }),
+      true
+    );
+  });
+  it('does not notify when equipment was not re-issued', () => {
+    assert.equal(
+      shouldNotifyReactivationPendingDistribution({
+        equipmentReissued: false,
+        wasEquipmentReissued: false,
+        distributedSupervisorCode: '',
+      }),
+      false
+    );
+  });
+  it('does not notify twice when equipment was already re-issued', () => {
+    assert.equal(
+      shouldNotifyReactivationPendingDistribution({
+        equipmentReissued: true,
+        wasEquipmentReissued: true,
+        distributedSupervisorCode: '',
+      }),
+      false
+    );
+  });
+  it('does not notify when the rider already has a supervisor', () => {
+    assert.equal(
+      shouldNotifyReactivationPendingDistribution({
+        equipmentReissued: true,
+        wasEquipmentReissued: false,
+        distributedSupervisorCode: 'WA-010',
+      }),
+      false
+    );
+  });
+  it('builds the same pending-distribution admin row for a reactivated rider', () => {
+    const row = buildPendingDistributionNotificationRow({
+      notificationId: 'n_pd_react_1',
+      candidateName: 'محمود علي',
+      riderCode: '4876850',
+      governorate: 'القاهرة',
+      mohamedUserId: 'admin',
+      createdAtIso: '2026-12-01T11:00:00.000Z',
+    });
+    assert.equal(row[1], 'admin');
+    assert.equal(row[2], 'admin');
+    assert.ok(row[3].includes('محمود علي'));
+    assert.ok(row[3].includes('4876850'));
+    assert.ok(row[3].includes('بانتظار التوزيع'));
   });
 });

@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import Button from '@/components/ui-v2/Button';
 import Card from '@/components/ui-v2/Card';
 import { ZONE_OPTIONS } from '@/lib/zones';
+import { INTAKE_GOVERNORATES, canonicalGovernorate } from '@/lib/recruitmentV2/governorates';
 import {
   HIRING_DECISION_VALUES,
   OFFICE_MANAGER_ASSIGNMENT_OPTION,
@@ -62,25 +63,60 @@ export default function NewCandidateForm({ onCreated }: Props) {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [form, setForm] = useState(emptyForm);
+  // P1-4: when the candidate worked at Talabat before, the manager enters
+  // his live rider code and confirms it exists in the المناديب sheet; the
+  // code is linked (validated server-side) AFTER the candidate is created.
+  const [riderCode, setRiderCode] = useState('');
+  const [linkConfirmed, setLinkConfirmed] = useState(false);
+  const [linkMsg, setLinkMsg] = useState('');
 
   const canSubmit = useMemo(() => {
     if (!form.fullName.trim() || !form.phone.trim() || !form.governorate.trim()) return false;
     if (form.hiringDecision === 'لن يشتغل' && !form.notHiredReason.trim()) return false;
     if (form.hiringDecision === 'هيشتغل' && !form.lecturePlannedDate) return false;
+    // A rider code is linked only with the explicit live-rider confirmation.
+    if (form.workedBefore === 'نعم' && riderCode.trim() && !linkConfirmed) return false;
     if (v2Enabled) {
       if (!form.nationalId.trim() || !form.detailedAddress.trim() || !form.age.trim() || !form.studentStatus) {
         return false;
       }
     }
     return true;
-  }, [form, v2Enabled]);
+  }, [form, v2Enabled, riderCode, linkConfirmed]);
+
+  const linkRiderCode = async (candidateId: string, code: string) => {
+    try {
+      const res = await authFetch(`/api/recruitment/candidates/${encodeURIComponent(candidateId)}/link-rider-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          riderCode: code,
+          confirmRiderCode: code,
+          confirmLiveRiderExists: true,
+        }),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'فشل ربط كود المندوب');
+      setLinkMsg(`تم ربط كود المندوب ${json.data?.riderCode ?? code} بالمرشح.`);
+    } catch (e: unknown) {
+      setLinkMsg(
+        `المرشح اتسجل، بس ربط كود المندوب فشل: ${e instanceof Error ? e.message : 'خطأ'} — اربط الكود من شاشة المتابعة.`
+      );
+    }
+  };
 
   const submit = async () => {
     setLoading(true);
     setError('');
     setOk('');
+    setLinkMsg('');
     try {
-      const payload = v2Enabled ? { ...form, assignedSupervisorCode: '' } : form;
+      // P2-16: store the canonical governorate spelling (a variant typed
+      // in the past — e.g. «الاسكندرية» — is saved as «الإسكندرية»).
+      const canonicalGov = canonicalGovernorate(form.governorate);
+      const payload = v2Enabled
+        ? { ...form, governorate: canonicalGov, assignedSupervisorCode: '' }
+        : { ...form, governorate: canonicalGov };
       const res = await authFetch('/api/recruitment/candidates', {
         method: 'POST',
         headers: {
@@ -88,8 +124,15 @@ export default function NewCandidateForm({ onCreated }: Props) {
         body: JSON.stringify(payload) });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'فشل الإضافة');
+      const createdId = String(json.data?.id ?? '');
+      const code = riderCode.trim();
+      if (form.workedBefore === 'نعم' && code && createdId) {
+        await linkRiderCode(createdId, code);
+      }
       setOk('تم إضافة بيانات التعيين الجديدة بنجاح');
       setForm({ ...emptyForm, zone: ZONE_OPTIONS[0] as string });
+      setRiderCode('');
+      setLinkConfirmed(false);
       onCreated();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'خطأ');
@@ -188,8 +231,55 @@ export default function NewCandidateForm({ onCreated }: Props) {
             <option value="نعم">نعم</option>
           </select>
         </Field>
+        {form.workedBefore === 'نعم' && (
+          <>
+            <Field label="كود المندوب في طلبات (لو اشتغل قبل كده)">
+              <input
+                className={inputClass}
+                dir="ltr"
+                value={riderCode}
+                onChange={(e) => setRiderCode(e.target.value)}
+                placeholder="مثال: 4811093"
+              />
+            </Field>
+            {riderCode.trim() ? (
+              <label className="md:col-span-2 flex items-start gap-2 text-xs text-[rgba(234,240,255,0.8)]">
+                <input
+                  type="checkbox"
+                  checked={linkConfirmed}
+                  onChange={(e) => setLinkConfirmed(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  أؤكد إن الكود ده موجود في ورقة المناديب وإنه كود المرشح ده — الكود هيتربط
+                  بالمرشح بعد إضافته، والربط بيتأكد من ورقة المناديب قبل الحفظ.
+                </span>
+              </label>
+            ) : null}
+          </>
+        )}
         <Field label="من محافظة">
-          <input className={inputClass} value={form.governorate} onChange={(e) => setForm({ ...form, governorate: e.target.value })} />
+          <select
+            className={inputClass}
+            value={canonicalGovernorate(form.governorate)}
+            onChange={(e) => setForm({ ...form, governorate: e.target.value })}
+          >
+            <option value="">— اختر —</option>
+            {INTAKE_GOVERNORATES.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+            {/* P2-16: a value saved before the dropdown (e.g. «الجيزة» or a
+                spelling variant that canonicalGovernorate did not map)
+                must still display instead of blanking the select. */}
+            {form.governorate.trim() &&
+            !INTAKE_GOVERNORATES.includes(
+              canonicalGovernorate(form.governorate) as (typeof INTAKE_GOVERNORATES)[number]
+            ) ? (
+              <option value={form.governorate}>{form.governorate} (قيمة قديمة)</option>
+            ) : null}
+          </select>
         </Field>
         <Field label="هيشتغل في زون">
           <select className={inputClass} value={form.zone} onChange={(e) => setForm({ ...form, zone: e.target.value })}>
@@ -248,6 +338,7 @@ export default function NewCandidateForm({ onCreated }: Props) {
 
       {error ? <p className="text-[#FB7185] text-sm">{error}</p> : null}
       {ok ? <p className="text-emerald-300 text-sm">{ok}</p> : null}
+      {linkMsg ? <p className="text-amber-300 text-sm">{linkMsg}</p> : null}
 
       <div className="flex justify-end">
         <Button variant="primary" onClick={submit} disabled={loading || !canSubmit}>

@@ -9,6 +9,8 @@ import { describe, it } from 'node:test';
 import {
   canRegisterLecture,
   emptyPapersChecklist,
+  isBicycleVehicle,
+  isLicenseRequired,
   missingPapers,
   papersComplete,
   papersStatus,
@@ -37,28 +39,34 @@ const otherReceipt = (over: Partial<Receipt> = {}): Receipt => ({
 
 function fullChecklist(): PapersChecklist {
   return {
-    idCard: ref('file_id'),
-    license: ref('file_license'),
+    idCardFront: ref('file_id_front'),
+    idCardBack: ref('file_id_back'),
+    licenseFront: ref('file_license_front'),
+    licenseBack: ref('file_license_back'),
     uniformSelfie: ref('file_selfie'),
     whiteBackgroundPhoto: ref('file_white'),
     insuranceDeclaration: { ...ref('file_insurance'), familyContactsCount: 2 },
     // Same amanah receipt signed twice (Mohamed 2026-11-30 20:43).
     receipts: [amanahReceipt(), amanahReceipt({ photoDriveFileId: 'photo_amanah2' })],
     ndaPledge: ref('file_nda'),
+    socialMediaPapers: ref('file_social'),
   };
 }
 
 describe('missingPapers', () => {
-  it('empty checklist misses everything', () => {
+  it('empty checklist misses everything (motorcycle default: 10 items)', () => {
     const missing = missingPapers(emptyPapersChecklist());
     assert.deepEqual(missing, [
-      'id_card',
-      'license',
+      'id_card_front',
+      'id_card_back',
+      'license_front',
+      'license_back',
       'uniform_selfie',
       'white_background_photo',
       'insurance_declaration',
       'receipt',
       'nda_pledge',
+      'social_media_papers',
     ]);
     assert.equal(papersComplete(emptyPapersChecklist()), false);
     assert.equal(papersStatus(emptyPapersChecklist()), 'incomplete');
@@ -75,8 +83,116 @@ describe('missingPapers', () => {
   });
   it('a ref without a drive file id counts as missing', () => {
     const c = fullChecklist();
-    c.idCard = { driveFileId: '   ' };
-    assert.deepEqual(missingPapers(c), ['id_card']);
+    c.idCardFront = { driveFileId: '   ' };
+    assert.deepEqual(missingPapers(c), ['id_card_front']);
+  });
+  it('social media papers are required for every rider', () => {
+    const c = fullChecklist();
+    c.socialMediaPapers = null;
+    assert.deepEqual(missingPapers(c), ['social_media_papers']);
+    assert.deepEqual(missingPapers(c, 'عجلة'), ['social_media_papers']);
+  });
+  it('an ID back side is required even when the front is present', () => {
+    const c = fullChecklist();
+    c.idCardBack = null;
+    assert.deepEqual(missingPapers(c), ['id_card_back']);
+  });
+});
+
+describe('missingPapers — vehicle branching (P1-6)', () => {
+  it('bicycle riders need no license at all', () => {
+    const c = fullChecklist();
+    c.licenseFront = null;
+    c.licenseBack = null;
+    assert.deepEqual(missingPapers(c, 'عجلة'), []);
+    assert.equal(papersComplete(c, 'عجلة'), true);
+    assert.equal(isBicycleVehicle('عجلة'), true);
+    assert.equal(isBicycleVehicle('موتوسيكل'), false);
+  });
+  it('motorcycle riders miss both license sides when absent', () => {
+    const c = fullChecklist();
+    c.licenseFront = null;
+    c.licenseBack = null;
+    assert.deepEqual(missingPapers(c, 'موتوسيكل'), ['license_front', 'license_back']);
+    assert.equal(papersComplete(c, 'موتوسيكل'), false);
+  });
+  it('unknown / missing vehicle fails closed as motorcycle', () => {
+    const c = fullChecklist();
+    c.licenseFront = null;
+    c.licenseBack = null;
+    assert.deepEqual(missingPapers(c), ['license_front', 'license_back']);
+    assert.deepEqual(missingPapers(c, ''), ['license_front', 'license_back']);
+    assert.deepEqual(missingPapers(c, undefined), ['license_front', 'license_back']);
+  });
+  it('a bicycle rider with an empty checklist misses 8 items (no license)', () => {
+    assert.deepEqual(missingPapers(emptyPapersChecklist(), 'عجلة'), [
+      'id_card_front',
+      'id_card_back',
+      'uniform_selfie',
+      'white_background_photo',
+      'insurance_declaration',
+      'receipt',
+      'nda_pledge',
+      'social_media_papers',
+    ]);
+  });
+});
+
+describe('isLicenseRequired — vehicle plan (B1)', () => {
+  it('a license is required only for the motorcycle plan', () => {
+    assert.equal(isLicenseRequired('موتوسيكل'), true);
+    assert.equal(isLicenseRequired('عجلة'), false);
+    assert.equal(isLicenseRequired('معهوش وعايز يأجر'), false);
+    assert.equal(isLicenseRequired('معهوش وعايز يقسّط'), false);
+  });
+  it('the recorded plan wins over vehicleType', () => {
+    // Rent/installments rider whose legacy vehicleType cell still says
+    // motorcycle (or is empty): no license until he actually gets one.
+    assert.equal(isLicenseRequired('معهوش وعايز يأجر', 'موتوسيكل'), false);
+    assert.equal(isLicenseRequired('معهوش وعايز يقسّط', ''), false);
+    // And a motorcycle plan needs a license even if vehicleType is stale.
+    assert.equal(isLicenseRequired('موتوسيكل', 'عجلة'), true);
+  });
+  it('no plan recorded (legacy row) falls back to the vehicleType rule', () => {
+    assert.equal(isLicenseRequired('', 'عجلة'), false);
+    assert.equal(isLicenseRequired(undefined, 'عجلة'), false);
+    assert.equal(isLicenseRequired('', 'موتوسيكل'), true);
+    assert.equal(isLicenseRequired('', ''), true);
+    assert.equal(isLicenseRequired(undefined, undefined), true);
+  });
+});
+
+describe('missingPapers — vehicle plan (B1)', () => {
+  it('rent/installments riders miss 8 items (no license), like bicycle riders', () => {
+    const noLicense = fullChecklist();
+    noLicense.licenseFront = null;
+    noLicense.licenseBack = null;
+    for (const plan of ['عجلة', 'معهوش وعايز يأجر', 'معهوش وعايز يقسّط'] as const) {
+      assert.deepEqual(missingPapers(noLicense, 'موتوسيكل', plan), []);
+      assert.equal(papersComplete(noLicense, 'موتوسيكل', plan), true);
+    }
+    assert.deepEqual(missingPapers(noLicense, 'موتوسيكل', 'موتوسيكل'), ['license_front', 'license_back']);
+    assert.deepEqual(
+      missingPapers(emptyPapersChecklist(), '', 'معهوش وعايز يقسّط'),
+      [
+        'id_card_front',
+        'id_card_back',
+        'uniform_selfie',
+        'white_background_photo',
+        'insurance_declaration',
+        'receipt',
+        'nda_pledge',
+        'social_media_papers',
+      ]
+    );
+  });
+  it('a missing plan keeps the legacy vehicleType behaviour', () => {
+    const c = fullChecklist();
+    c.licenseFront = null;
+    c.licenseBack = null;
+    assert.deepEqual(missingPapers(c, 'عجلة'), []);
+    assert.deepEqual(missingPapers(c, 'موتوسيكل'), ['license_front', 'license_back']);
+    assert.deepEqual(missingPapers(c, 'موتوسيكل', ''), ['license_front', 'license_back']);
   });
 });
 
@@ -121,14 +237,14 @@ describe('canRegisterLecture', () => {
   it('blocks registration when papers are incomplete', () => {
     const res = canRegisterLecture(emptyPapersChecklist());
     assert.equal(res.allowed, false);
-    assert.equal(res.missing.length, 7);
+    assert.equal(res.missing.length, 10);
     assert.equal(res.exceptionApplied, false);
   });
   it('a valid Mohamed exception permits this one registration (papers stay incomplete)', () => {
     const res = canRegisterLecture(emptyPapersChecklist(), exc(), MOHAMED);
     assert.equal(res.allowed, true);
     assert.equal(res.exceptionApplied, true);
-    assert.equal(res.missing.length, 7);
+    assert.equal(res.missing.length, 10);
   });
   it('exception from someone else or without a reason does not permit it', () => {
     assert.equal(
@@ -140,5 +256,29 @@ describe('canRegisterLecture', () => {
       false
     );
     assert.equal(canRegisterLecture(emptyPapersChecklist(), exc()).allowed, false);
+  });
+  it('a bicycle rider with no license passes the gate; a motorcycle rider does not', () => {
+    const noLicense = fullChecklist();
+    noLicense.licenseFront = null;
+    noLicense.licenseBack = null;
+    assert.equal(canRegisterLecture(noLicense, null, MOHAMED, 'عجلة').allowed, true);
+    assert.equal(canRegisterLecture(noLicense, null, MOHAMED, 'موتوسيكل').allowed, false);
+  });
+  it('a rent/installments rider with no license passes the gate via the vehicle plan', () => {
+    const noLicense = fullChecklist();
+    noLicense.licenseFront = null;
+    noLicense.licenseBack = null;
+    assert.equal(
+      canRegisterLecture(noLicense, null, MOHAMED, 'موتوسيكل', 'معهوش وعايز يأجر').allowed,
+      true
+    );
+    assert.equal(
+      canRegisterLecture(noLicense, null, MOHAMED, 'موتوسيكل', 'معهوش وعايز يقسّط').allowed,
+      true
+    );
+    assert.equal(
+      canRegisterLecture(noLicense, null, MOHAMED, 'موتوسيكل', 'موتوسيكل').allowed,
+      false
+    );
   });
 });

@@ -125,3 +125,85 @@ describe('equipment V2 pricing', () => {
     assert.equal(formatPiastersAsEgp(26600), '266.00');
   });
 });
+
+describe('equipment V2 pricing — quantities (P1-8)', () => {
+  it('default quantities are the fixed package: 1 bag + 2 t-shirts (900 / 800)', () => {
+    const b = priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: false });
+    assert.equal(b.bagCount, 1);
+    assert.equal(b.containerKind, 'bag');
+    assert.equal(b.tshirtsCount, 2);
+    assert.equal(b.jacketCount, 0);
+    assert.equal(b.totalPiasters, 90000);
+  });
+
+  it('extra bags and t-shirts price per item: 2 bags + 2 t-shirts = 1430 EGP (1330 when security paid)', () => {
+    const b = priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: false, bagCount: 2 });
+    assert.equal(b.bagPiasters, 106000);
+    assert.equal(b.totalPiasters, 143000);
+    const paid = priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: true, bagCount: 2 });
+    assert.equal(paid.totalPiasters, 133000);
+    const threeShirts = priceBreakdown({ bagType: 'bicycle', securityPaidUpfront: false, tshirtCount: 3 });
+    assert.equal(threeShirts.tshirtsPiasters, 40500);
+    assert.equal(threeShirts.totalPiasters, 103500);
+  });
+
+  it('a box costs the same as a bag (530) and is recorded on the breakdown', () => {
+    const b = priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: false, containerKind: 'box' });
+    assert.equal(b.containerKind, 'box');
+    assert.equal(b.totalPiasters, 90000);
+  });
+
+  it('jackets price from the Admin snapshot jacket price', () => {
+    const snapshot = {
+      bagPiasters: 53000,
+      tshirtPiasters: 13500,
+      tshirtsCount: 2,
+      securityInquiryPiasters: 10000,
+      jacketPiasters: 40000,
+      source: 'admin-sheet' as const,
+    };
+    const b = priceBreakdown(
+      { bagType: 'motorcycle', securityPaidUpfront: false, jacketCount: 1 },
+      snapshot,
+    );
+    assert.equal(b.jacketPiasters, 40000);
+    assert.equal(b.totalPiasters, 130000);
+  });
+
+  it('a jacket delivery with no jacket price fails closed (no silent 0 EGP jacket)', () => {
+    assert.throws(
+      () => priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: false, jacketCount: 1 }),
+      /سعر الجاكيت/,
+    );
+  });
+
+  it('rejects negative / fractional counts and an empty delivery', () => {
+    assert.throws(
+      () => priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: false, bagCount: -1 }),
+      /bagCount/,
+    );
+    assert.throws(
+      () => priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: false, tshirtCount: 1.5 }),
+      /tshirtCount/,
+    );
+    assert.throws(
+      () => priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: false, bagCount: 0, tshirtCount: 0 }),
+      /صنف واحد على الأقل/,
+    );
+    assert.throws(
+      () => priceBreakdown({ bagType: 'motorcycle', securityPaidUpfront: false, containerKind: 'crate' as never }),
+      /containerKind/,
+    );
+  });
+
+  it('free Talabat replacement still totals 0 with any quantities', () => {
+    const b = priceBreakdown({
+      bagType: 'motorcycle',
+      securityPaidUpfront: false,
+      isFreeTalabatReplacement: true,
+      bagCount: 1,
+    });
+    assert.equal(b.totalPiasters, 0);
+    assert.equal(b.isFreeTalabatReplacement, true);
+  });
+});

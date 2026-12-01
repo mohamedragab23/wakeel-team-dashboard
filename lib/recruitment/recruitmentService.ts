@@ -37,6 +37,7 @@ import {
 import { logCandidateChanges } from './recruitmentActivityLog';
 import { notifyNewCandidate } from './recruitmentNotifications';
 import { normalizeIdentityPhone, normalizeNationalId, phonesMatchForDuplicate } from './phaseB';
+import { CANDIDATE_V2_HEADERS } from '@/lib/recruitmentV2/store';
 
 function randomCandidateId(): string {
   return `c_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
@@ -321,9 +322,20 @@ export async function findIdentityDuplicate(opts: {
   return null;
 }
 
+/**
+ * Ensure the candidates tab + its header row. The header is the 52
+ * legacy CANDIDATE_HEADERS plus the append-only V2 headers
+ * (sourceGirl … vehiclePlan, cols 53–58) — ensureHeaderRow rewrites
+ * row 1 when it does not match, so the first ensure run after a V2
+ * column is added appends its header to the production sheet (no
+ * hand-editing of the sheet). Runs on legacy candidate writes and via
+ * `npm run ensure-recruitment-sheets`; the V2 intake append itself
+ * does not call this.
+ */
 export async function ensureCandidatesSheet(): Promise<void> {
-  await ensureSheetExists(SHEET_CANDIDATES, [...CANDIDATE_HEADERS]);
-  await ensureHeaderRow(SHEET_CANDIDATES, [...CANDIDATE_HEADERS]);
+  const headers = [...CANDIDATE_HEADERS, ...CANDIDATE_V2_HEADERS];
+  await ensureSheetExists(SHEET_CANDIDATES, headers);
+  await ensureHeaderRow(SHEET_CANDIDATES, headers);
 }
 
 export async function ensureOutreachLeadsSheet(): Promise<void> {

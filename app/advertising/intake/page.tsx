@@ -3,6 +3,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { authFetch } from '@/lib/authFetch';
 import { INTAKE_GOVERNORATES } from '@/lib/recruitmentV2/governorates';
+import { VEHICLE_PLAN_VALUES, type VehiclePlan } from '@/lib/recruitmentV2/vehiclePlan';
+import {
+  INTAKE_PHOTO_FIELDS,
+  intakePhotoDocTypes,
+  uploadIntakePhotos,
+  type IntakePhotoDocType,
+  type IntakePhotoUploadResult,
+} from '@/lib/recruitmentV2/intakeUploads';
 
 type Ad = {
   adId: string;
@@ -18,6 +26,8 @@ type IntakeRow = {
   phone: string;
   governorate: string;
   adId: string;
+  vehiclePlan?: string;
+  vehicleType?: string;
   papersStatus: string;
   appointmentStatus: string;
   contacted: boolean | null;
@@ -39,6 +49,33 @@ export default function AdvertisingIntakePage() {
   const [zone, setZone] = useState('');
   const [adId, setAdId] = useState('');
   const [notes, setNotes] = useState('');
+  // P1-4: when the applicant worked at Talabat before, ask for his rider
+  // code and link it (validated server-side) after the intake is recorded.
+  const [workedBefore, setWorkedBefore] = useState<'نعم' | 'لا'>('لا');
+  const [riderCode, setRiderCode] = useState('');
+  const [linkConfirmed, setLinkConfirmed] = useState(false);
+  const [linkMsg, setLinkMsg] = useState('');
+  // Vehicle plan (B1): what the rider will work with — exactly the 4
+  // options. Stored in its own candidate column (vehiclePlan, col 57),
+  // NOT in vehicleType (see lib/recruitmentV2/vehiclePlan.ts).
+  const [vehiclePlan, setVehiclePlan] = useState<VehiclePlan | ''>('');
+  // Intake photos (B2): ID front/back, license front/back (motorcycle
+  // only), personal photo → stored as white_background_photo. Uploaded
+  // through the documents endpoint AFTER the candidate is created, so
+  // a failed upload can never lose the candidate record.
+  const [photos, setPhotos] = useState<Partial<Record<IntakePhotoDocType, File | null>>>({});
+  const [uploadMsg, setUploadMsg] = useState('');
+  // Bumps after a successful submit so the file inputs clear too
+  // (file inputs are uncontrolled — clearing state alone is not enough).
+  const [photoResetKey, setPhotoResetKey] = useState(0);
+
+  const visiblePhotoFields = INTAKE_PHOTO_FIELDS.filter(
+    (f) => intakePhotoDocTypes(vehiclePlan).includes(f.docType)
+  );
+
+  function setPhoto(docType: IntakePhotoDocType, file: File | null) {
+    setPhotos((prev) => ({ ...prev, [docType]: file }));
+  }
 
   const [showAdForm, setShowAdForm] = useState(false);
   const [adTitle, setAdTitle] = useState('');
@@ -70,10 +107,45 @@ export default function AdvertisingIntakePage() {
     void load();
   }, [load]);
 
+  async function linkRiderCode(candidateId: string, code: string) {
+    try {
+      const res = await authFetch(`/api/recruitment/candidates/${encodeURIComponent(candidateId)}/link-rider-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          riderCode: code,
+          confirmRiderCode: code,
+          confirmLiveRiderExists: true,
+        }),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'فشل ربط كود المندوب');
+      setLinkMsg(`تم ربط كود المندوب ${json.data?.riderCode ?? code} بالمتقدم.`);
+    } catch (err) {
+      setLinkMsg(
+        `المتقدم اتسجل، بس ربط كود المندوب فشل: ${err instanceof Error ? err.message : 'خطأ'} — مسئول التعيينات هيربط الكود.`
+      );
+    }
+  }
+
+  async function uploadPhotos(candidateId: string): Promise<IntakePhotoUploadResult[]> {
+    return uploadIntakePhotos(candidateId, photos, async (id, docType, file) => {
+      const form = new FormData();
+      form.set('candidateId', id);
+      form.set('docType', docType);
+      form.set('photo', file);
+      const res = await authFetch('/api/recruitment-v2/documents', { method: 'POST', body: form });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'فشل رفع المستند');
+    });
+  }
+
   async function submitIntake(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setOkMsg('');
+    setLinkMsg('');
+    setUploadMsg('');
     setSaving(true);
     try {
       const selectedAd = ads.find((a) => a.adId === adId);
@@ -88,10 +160,31 @@ export default function AdvertisingIntakePage() {
           adId,
           adTitle: selectedAd?.title || '',
           notes,
+          workedBefore,
+          vehiclePlan,
         }),
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'فشل تسجيل المتقدم');
+      const createdId = String(json.data?.candidateId ?? '');
+      const code = riderCode.trim();
+      if (workedBefore === 'نعم' && code && linkConfirmed && createdId) {
+        await linkRiderCode(createdId, code);
+      }
+      // Candidate first, photos second: a Drive failure here can never
+      // lose the candidate — each file reports its own result and the
+      // manager uploads the failures at the office.
+      if (createdId) {
+        const results = await uploadPhotos(createdId);
+        if (results.length > 0) {
+          const failed = results.filter((r) => !r.ok);
+          setUploadMsg(
+            failed.length === 0
+              ? `تم رفع صور المتقدم (${results.length}) — الورق ده متسجل خلاص ومسئول التعيينات هيرفع بس اللي ناقص في المكتب.`
+              : `الصور: ${results.filter((r) => r.ok).map((r) => r.labelAr).join('، ') || 'لم يُرفع شيء'} — واللي فشل: ${failed.map((r) => `${r.labelAr} (${r.error})`).join('، ')} — المتقدم متسجل خلاص، ومسئول التعيينات هيرفع الصور دي في المكتب.`
+          );
+        }
+      }
       setOkMsg(
         json.data?.notifiedManager
           ? 'تم تسجيل المتقدم وإشعار مسئول التعيينات في محافظته.'
@@ -102,6 +195,12 @@ export default function AdvertisingIntakePage() {
       setZone('');
       setAdId('');
       setNotes('');
+      setWorkedBefore('لا');
+      setRiderCode('');
+      setLinkConfirmed(false);
+      setVehiclePlan('');
+      setPhotos({});
+      setPhotoResetKey((k) => k + 1);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'حدث خطأ');
@@ -137,6 +236,8 @@ export default function AdvertisingIntakePage() {
     <div dir="rtl" lang="ar" className="space-y-6">
       {error ? <div className="rounded-lg bg-red-900/40 border border-red-500/40 p-3 text-sm">{error}</div> : null}
       {okMsg ? <div className="rounded-lg bg-emerald-900/40 border border-emerald-500/40 p-3 text-sm">{okMsg}</div> : null}
+      {uploadMsg ? <div className="rounded-lg bg-amber-900/40 border border-amber-500/40 p-3 text-sm">{uploadMsg}</div> : null}
+      {linkMsg ? <div className="rounded-lg bg-amber-900/40 border border-amber-500/40 p-3 text-sm">{linkMsg}</div> : null}
 
       <section className="rounded-xl border border-[rgba(255,255,255,0.10)] p-4">
         <h2 className="font-bold mb-3">تسجيل متقدم جديد</h2>
@@ -163,6 +264,43 @@ export default function AdvertisingIntakePage() {
             <input value={zone} onChange={(e) => setZone(e.target.value)} className="rounded-lg bg-black/30 border border-white/10 px-3 py-2" placeholder="مثال: سموحة" />
           </label>
           <label className="grid gap-1 text-sm">
+            هيشتغل بإيه؟ *
+            <select required value={vehiclePlan} onChange={(e) => {
+              const v = e.target.value as VehiclePlan | '';
+              setVehiclePlan(v);
+              // Dropping off motorcycle clears any license files picked.
+              if (v !== 'موتوسيكل') {
+                setPhotos((prev) => ({ ...prev, license_front: null, license_back: null }));
+              }
+            }} className="rounded-lg bg-black/30 border border-white/10 px-3 py-2">
+              <option value="">— اختاري —</option>
+              {VEHICLE_PLAN_VALUES.map((v) => (
+                <option key={v} value={v}>{v}</option>
+              ))}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">
+            اشتغل في طلبات قبل كده؟
+            <select value={workedBefore} onChange={(e) => setWorkedBefore(e.target.value as 'نعم' | 'لا')} className="rounded-lg bg-black/30 border border-white/10 px-3 py-2">
+              <option value="لا">لا</option>
+              <option value="نعم">نعم</option>
+            </select>
+          </label>
+          {workedBefore === 'نعم' ? (
+            <>
+              <label className="grid gap-1 text-sm">
+                كود المندوب في طلبات
+                <input value={riderCode} onChange={(e) => setRiderCode(e.target.value)} dir="ltr" className="rounded-lg bg-black/30 border border-white/10 px-3 py-2" placeholder="مثال: 4811093" />
+              </label>
+              {riderCode.trim() ? (
+                <label className="flex items-start gap-2 text-sm opacity-90">
+                  <input type="checkbox" checked={linkConfirmed} onChange={(e) => setLinkConfirmed(e.target.checked)} className="mt-1" />
+                  <span>أؤكد إن الكود ده هو كود المتقدم في طلبات — الكود هيتربط بالمتقدم بعد تسجيله، والربط بيتأكد من ورقة المناديب قبل الحفظ.</span>
+                </label>
+              ) : null}
+            </>
+          ) : null}
+          <label className="grid gap-1 text-sm">
             الإعلان / الصفحة اللي جه منها
             <select value={adId} onChange={(e) => setAdId(e.target.value)} className="rounded-lg bg-black/30 border border-white/10 px-3 py-2">
               <option value="">— بدون إعلان محدد —</option>
@@ -175,6 +313,27 @@ export default function AdvertisingIntakePage() {
             ملاحظات
             <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className="rounded-lg bg-black/30 border border-white/10 px-3 py-2" placeholder="أي تفاصيل من المحادثة" />
           </label>
+          <fieldset className="grid gap-3 rounded-lg border border-white/10 p-3">
+            <legend className="text-sm font-bold px-1">صور المتقدم (اختياري — لو بعتها على واتساب)</legend>
+            <p className="text-xs opacity-70">
+              الصور بتترفع بعد تسجيل المتقدم، وبتتسجل في ورقه على طول — مسئول التعيينات هيرفع في المكتب بس اللي ناقص.
+              الصورة الشخصية بتتسجل كصورة خلفية بيضاء.
+              {vehiclePlan === 'موتوسيكل' ? '' : ' الرخصة بتظهر بس لو هيشتغل بموتوسيكل.'}
+            </p>
+            {visiblePhotoFields.map((f) => (
+              <label key={f.docType} className="grid gap-1 text-sm">
+                {f.labelAr}
+                <input
+                  key={`${f.docType}-${photoResetKey}`}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => setPhoto(f.docType, e.target.files?.[0] ?? null)}
+                  className="rounded-lg bg-black/30 border border-white/10 px-3 py-2"
+                />
+                {photos[f.docType] ? <span className="text-xs opacity-70">{photos[f.docType]?.name}</span> : null}
+              </label>
+            ))}
+          </fieldset>
           <button type="submit" disabled={saving} className="rounded-lg bg-gradient-to-l from-cyan-400 to-purple-500 text-black font-bold py-2 disabled:opacity-50">
             {saving ? 'جاري التسجيل…' : 'سجّلي المتقدم'}
           </button>
@@ -221,7 +380,7 @@ export default function AdvertisingIntakePage() {
                   <span className="font-bold">{row.fullName}</span>
                   <span className="opacity-70" dir="ltr">{row.phone}</span>
                 </div>
-                <div className="opacity-70">{row.governorate}</div>
+                <div className="opacity-70">{row.governorate}{row.vehiclePlan ? ` — ${row.vehiclePlan}` : ''}</div>
                 <div>
                   {row.contacted === null ? (
                     <span className="text-amber-300">لسه مسئول التعيينات ما تواصلش معاه</span>

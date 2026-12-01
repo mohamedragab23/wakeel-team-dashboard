@@ -173,6 +173,60 @@ export function buildIntakeNotificationRow(input: {
 }
 
 /**
+ * Build the إشعارات_التعيين row for a rider who just became
+ * pending-distribution (P1-7): he was activated but has no supervisor
+ * yet, so Mohamed (admin) must decide which supervisor he goes to.
+ * Target role is always `admin`; targetUserCode is Mohamed's user id
+ * (getMohamedUserId) so the notice lands on his account, not on every
+ * admin. Mirrors the activation notification to the recruitment manager
+ * (same 6 columns, same store.appendNotificationRow call).
+ */
+export function buildPendingDistributionNotificationRow(input: {
+  notificationId?: string;
+  candidateName: string;
+  riderCode: string;
+  governorate?: string;
+  mohamedUserId: string;
+  createdAtIso?: string;
+}): IntakeNotificationRow {
+  const candidateName = String(input.candidateName ?? '').trim();
+  if (!candidateName) throw new Error('اسم الطيار مطلوب للإشعار');
+  const riderCode = String(input.riderCode ?? '').trim();
+  if (!riderCode) throw new Error('كود الطيار مطلوب للإشعار');
+  const mohamedUserId = String(input.mohamedUserId ?? '').trim();
+  if (!mohamedUserId) throw new Error('معرّف محمد (الأدمن) مطلوب للإشعار');
+  const parts = [`طيار بانتظار التوزيع: ${candidateName} (كود ${riderCode})`];
+  if (input.governorate?.trim()) parts.push(`المحافظة: ${input.governorate.trim()}`);
+  parts.push('تم تفعيله ولم يُوزَّع على مشرف بعد — حدّد المشرف من شاشة التوزيع');
+  return buildNotificationRow({
+    notificationId: input.notificationId,
+    targetRole: 'admin',
+    targetUserCode: mohamedUserId,
+    message: parts.join(' — '),
+    createdAtIso: input.createdAtIso,
+  });
+}
+
+/**
+ * P2 follow-up — a reactivated rider becomes pending-distribution only
+ * when his equipment is RE-ISSUED (reactivation equipment route), so the
+ * activation-time admin notification does not cover him. Notify Mohamed
+ * exactly once: on the transition to re-issued (`equipmentReissued` true
+ * while `wasEquipmentReissued` was false), and only while the rider
+ * still has no supervisor (`distributedSupervisorCode` empty — already
+ * distributed means he is not pending-distribution any more).
+ */
+export function shouldNotifyReactivationPendingDistribution(input: {
+  equipmentReissued: boolean;
+  wasEquipmentReissued: boolean;
+  distributedSupervisorCode: string;
+}): boolean {
+  if (!input.equipmentReissued) return false;
+  if (input.wasEquipmentReissued) return false;
+  return !String(input.distributedSupervisorCode ?? '').trim();
+}
+
+/**
  * Build a generic إشعارات_التعيين row (same 6 columns as the intake
  * notification): id | targetRole | targetUserCode | message | read |
  * createdAt. Used by Phase 3 (activation → ready-for-pickup notice).

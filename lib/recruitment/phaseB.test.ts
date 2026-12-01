@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import {
   ACTIVATION_CONTACTS_BLOCKED_AR,
   deriveRecruitmentPipelineStage,
+  isNewFinalAssignment,
   normalizeIdentityPhone,
   normalizeNationalId,
   phonesMatchForDuplicate,
@@ -24,7 +25,12 @@ import {
 } from './recruitmentV2';
 import { defaultCandidateFields, type Candidate } from './types';
 import { isRecruitmentV2Enabled } from '@/lib/srs014Flags';
-import { CANDIDATE_HEADERS, CANDIDATE_CONTACT_HEADERS } from './types';
+import {
+  CANDIDATE_HEADERS,
+  CANDIDATE_CONTACT_HEADERS,
+  LECTURE_ATTENDANCE_VALUES,
+  RECRUITMENT_PIPELINE_STAGE_VALUES,
+} from './types';
 
 function baseCandidate(partial: Partial<Candidate> = {}): Candidate {
   const fields = defaultCandidateFields(
@@ -117,6 +123,28 @@ describe('SRS-014 Phase B — lecture / attendance', () => {
       null
     );
   });
+
+  it("P2-11 — 'لن يحضر أبداً' needs a reason too, and passes with one", () => {
+    const existing = baseCandidate({
+      lectureAttendance: '',
+      lectureAbsenceReason: '',
+    });
+    assert.match(
+      String(
+        validateLectureAttendancePatch(existing, {
+          lectureAttendance: 'لن يحضر أبداً',
+        })
+      ),
+      /سبب عدم الحضور/
+    );
+    assert.equal(
+      validateLectureAttendancePatch(existing, {
+        lectureAttendance: 'لن يحضر أبداً',
+        lectureAbsenceReason: 'سافر نهائياً',
+      }),
+      null
+    );
+  });
 });
 
 describe('SRS-014 Phase B — equipment handover', () => {
@@ -159,11 +187,11 @@ describe('SRS-014 Phase B — activation + rider code', () => {
     assert.ok(validateRiderCodeForActivation('WA-001'));
     assert.equal(validateRiderCodeForActivation('12345'), null);
   });
-
   it('requires rider code + activation date when becoming activated', () => {
     const existing = baseCandidate({
       activationStatus: 'غير مفعل',
       lectureAttendance: 'حضر',
+      lectureDate: '2026-08-02',
       lectureConfirmed: 'مؤكد',
     });
     assert.match(
@@ -193,6 +221,8 @@ describe('SRS-014 Phase B — activation + rider code', () => {
     const existing = baseCandidate({
       activationStatus: 'غير مفعل',
       activationConfirmed: 'غير مؤكد',
+      lectureAttendance: 'حضر',
+      lectureDate: '2026-08-02',
       riderCode: '',
     });
     assert.match(
@@ -225,11 +255,193 @@ describe('SRS-014 Phase B — activation + rider code', () => {
   });
 });
 
+describe('P0-2 — legacy activation enforces the V2 rules (lecture+1, Friday, attendance)', () => {
+  // Lecture 2026-08-02 is a Sunday; activation 2026-08-03 (Monday) is lecture+1.
+  const attended = (partial: Partial<Candidate> = {}) =>
+    baseCandidate({
+      activationStatus: 'غير مفعل',
+      activationConfirmed: 'غير مؤكد',
+      lectureAttendance: 'حضر',
+      lectureDate: '2026-08-02',
+      lectureConfirmed: 'مؤكد',
+      riderCode: '98765',
+      ...partial,
+    });
+
+  it('rejects activation when the lecture was not attended', () => {
+    const existing = attended({ lectureAttendance: 'لم يحضر' });
+    assert.match(
+      String(
+        validateActivationPatch(existing, {
+          activationStatus: 'مفعل - تم القبول',
+          activationDate: '2026-08-03',
+        })
+      ),
+      /حضور المحاضرة/
+    );
+  });
+
+  it('rejects activation when lectureConfirmed is مؤكد but attendance is not حضر', () => {
+    const existing = attended({ lectureAttendance: 'غائب', lectureConfirmed: 'مؤكد' });
+    assert.match(
+      String(
+        validateActivationPatch(existing, {
+          activationStatus: 'مفعل - تم القبول',
+          activationDate: '2026-08-03',
+        })
+      ),
+      /حضور المحاضرة/
+    );
+  });
+
+  it('rejects activation when the lecture date is missing', () => {
+    const existing = attended({ lectureDate: '' });
+    assert.match(
+      String(
+        validateActivationPatch(existing, {
+          activationStatus: 'مفعل - تم القبول',
+          activationDate: '2026-08-03',
+        })
+      ),
+      /حضور المحاضرة/
+    );
+  });
+
+  it('rejects a Friday lecture (2026-12-04 is a Friday)', () => {
+    const existing = attended({ lectureDate: '2026-12-04' });
+    assert.match(
+      String(
+        validateActivationPatch(existing, {
+          activationStatus: 'مفعل - تم القبول',
+          activationDate: '2026-12-05',
+        })
+      ),
+      /الجمعة/
+    );
+  });
+
+  it('rejects an activation date that is not lecture + 1 day', () => {
+    const existing = attended();
+    assert.match(
+      String(
+        validateActivationPatch(existing, {
+          activationStatus: 'مفعل - تم القبول',
+          activationDate: '2026-08-04',
+        })
+      ),
+      /اليوم التالي للمحاضرة/
+    );
+    assert.match(
+      String(
+        validateActivationPatch(existing, {
+          activationStatus: 'مفعل - تم القبول',
+          activationDate: '2026-08-02',
+        })
+      ),
+      /اليوم التالي للمحاضرة/
+    );
+  });
+
+  it('accepts lecture + 1 (Sunday lecture → Monday activation)', () => {
+    assert.equal(
+      validateActivationPatch(attended(), {
+        activationStatus: 'مفعل - تم القبول',
+        activationDate: '2026-08-03',
+      }),
+      null
+    );
+  });
+
+  it('accepts a Thursday lecture activating on Friday (Friday rule is on the lecture date, as in V2)', () => {
+    // 2026-12-03 Thursday → 2026-12-04 Friday: V2 allows it, so must the PUT.
+    const existing = attended({ lectureDate: '2026-12-03' });
+    assert.equal(
+      validateActivationPatch(existing, {
+        activationStatus: 'مفعل - تم القبول',
+        activationDate: '2026-12-04',
+      }),
+      null
+    );
+  });
+
+  it('enforces lecture+1 on the confirm-only path too', () => {
+    assert.match(
+      String(
+        validateActivationPatch(attended(), {
+          activationConfirmed: 'مؤكد',
+          activationDate: '2026-08-05',
+        })
+      ),
+      /اليوم التالي للمحاضرة/
+    );
+    assert.equal(
+      validateActivationPatch(attended(), {
+        activationConfirmed: 'مؤكد',
+        activationDate: '2026-08-03',
+      }),
+      null
+    );
+  });
+
+  it('does not block non-activation patches or edits of already-activated riders', () => {
+    const notActivated = attended();
+    assert.equal(validateActivationPatch(notActivated, { notes: 'ملاحظة' }), null);
+    const already = attended({
+      activationStatus: 'مفعل - تم القبول',
+      activationConfirmed: 'مؤكد',
+      activationDate: '2026-08-03',
+    });
+    assert.equal(validateActivationPatch(already, { equipmentStatus: 'تم الاستلام' }), null);
+    // Re-sending the same activated status is not "becoming" activated.
+    assert.equal(
+      validateActivationPatch(already, { activationStatus: 'مفعل - تم القبول' }),
+      null
+    );
+  });
+});
+
+describe('P0-3 — new final assignment detection (legacy PUT → المناديب upsert)', () => {
+  it('detects a new assignment, a re-assignment, and a no-op re-save', () => {
+    const existing = baseCandidate({ finalAssignedSupervisorCode: '' });
+    assert.equal(
+      isNewFinalAssignment(existing, { finalAssignedSupervisorCode: 'WA-010' }),
+      true
+    );
+    assert.equal(isNewFinalAssignment(existing, { notes: 'x' }), false);
+    assert.equal(isNewFinalAssignment(existing, {}), false);
+    const assigned = baseCandidate({ finalAssignedSupervisorCode: 'WA-010' });
+    assert.equal(
+      isNewFinalAssignment(assigned, { finalAssignedSupervisorCode: 'WA-010' }),
+      false
+    );
+    assert.equal(
+      isNewFinalAssignment(assigned, { finalAssignedSupervisorCode: 'WA-011' }),
+      true
+    );
+    assert.equal(
+      isNewFinalAssignment(assigned, { finalAssignedSupervisorCode: '' }),
+      false
+    );
+  });
+});
+
 describe('SRS-014 Phase B — pipeline stages', () => {
   it('labels cover all stages', () => {
     for (const stage of Object.keys(PIPELINE_STAGE_LABELS_AR)) {
       assert.ok(PIPELINE_STAGE_LABELS_AR[stage as keyof typeof PIPELINE_STAGE_LABELS_AR]);
     }
+  });
+
+  it("every pipeline stage value has a label, and the won't-attend attendance value exists", () => {
+    for (const stage of RECRUITMENT_PIPELINE_STAGE_VALUES) {
+      assert.ok(
+        PIPELINE_STAGE_LABELS_AR[stage],
+        `missing label for stage ${stage}`
+      );
+    }
+    assert.ok(
+      (LECTURE_ATTENDANCE_VALUES as readonly string[]).includes('لن يحضر أبداً')
+    );
   });
 
   it('derives awaiting_lecture / attended / activated_awaiting_ops', () => {
@@ -289,6 +501,23 @@ describe('SRS-014 Phase B — pipeline stages', () => {
       ),
       'rescheduled'
     );
+  });
+
+  it("P2-11 — derives will_not_attend for 'لن يحضر أبداً', never awaiting_lecture", () => {
+    assert.equal(
+      deriveRecruitmentPipelineStage(
+        baseCandidate({
+          hiringDecision: 'هيشتغل',
+          lecturePlannedDate: '2026-08-01',
+          lectureDate: '2026-08-01',
+          lectureAttendance: 'لن يحضر أبداً',
+          lectureAbsenceReason: 'سافر نهائياً',
+          lectureConfirmed: 'غير مؤكد',
+        })
+      ),
+      'will_not_attend'
+    );
+    assert.equal(PIPELINE_STAGE_LABELS_AR.will_not_attend, 'لن يحضر المحاضرة أبداً');
   });
 });
 

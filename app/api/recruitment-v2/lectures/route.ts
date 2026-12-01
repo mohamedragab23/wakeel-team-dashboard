@@ -4,13 +4,20 @@
  * GET ?candidateId=: the candidate's lecture state + papers checklist
  * (complete / missing, Arabic labels) — manager (his governorate) or admin.
  *
- * POST { action: 'register' | 'attend', candidateId, lectureDateIso,
+ * POST { action: 'register' | 'attend' | 'will_not_attend', candidateId, lectureDateIso,
  *        exceptionReason?, attended?, absenceReason? }:
  * - register: papers must be complete before the lecture except with a
  *   Mohamed exception (Phase 1 papers gate — exception only from Mohamed:
  *   admin whose code is the Mohamed user id). No Friday lecture.
+ *   P2-10 — reschedule: calling register again with a new date replaces
+ *   the registered lecture (same Friday + papers rules re-checked); the
+ *   old attendance / absence record is cleared so the new lecture awaits
+ *   confirmation. An already-attended lecture cannot be rescheduled.
  * - attend: the manager confirms attendance manually (Mohamed §6.4);
  *   absence requires a written reason.
+ * - will_not_attend (P2-11): after an absence, the manager records that
+ *   the rider will not attend at all, with a reason (stored in
+ *   lectureAttendance = 'لن يحضر أبداً' + lectureAbsenceReason).
  *
  * Role: recruitment_manager (scoped) or admin.
  */
@@ -25,6 +32,7 @@ import {
 } from '@/lib/recruitmentV2/funnel';
 import {
   confirmLectureAttendance,
+  LECTURE_WILL_NOT_ATTEND_VALUE,
   registerLecture,
 } from '@/lib/recruitmentV2/lectures';
 import {
@@ -40,6 +48,8 @@ export const dynamic = 'force-dynamic';
 type Decoded = { role?: string; code?: string; name?: string; dataZone?: string };
 
 const GOVERNORATE_COL = 24;
+const VEHICLE_COL = 22;
+const VEHICLE_PLAN_COL = 57;
 
 async function requireManagerOrAdmin(request: NextRequest): Promise<
   | { ok: true; decoded: Decoded }
@@ -99,7 +109,9 @@ export async function GET(request: NextRequest) {
     if (denied) return denied;
     const docs = await store.listDocs(candidateId);
     const checklist = buildChecklistFromDocs(docs);
-    const missing = missingPapers(checklist);
+    const vehicleType = String(row[VEHICLE_COL] ?? '');
+    const vehiclePlan = String(row[VEHICLE_PLAN_COL] ?? '');
+    const missing = missingPapers(checklist, vehicleType, vehiclePlan);
     return NextResponse.json({
       success: true,
       data: {
@@ -108,13 +120,16 @@ export async function GET(request: NextRequest) {
           fullName: String(row[1] ?? ''),
           phone: String(row[2] ?? ''),
           governorate: String(row[24] ?? ''),
+          vehicleType,
+          vehiclePlan,
         },
         lecturePlannedDate: String(row[28] ?? ''),
         lectureDate: String(row[9] ?? ''),
         lectureAttendance: String(row[8] ?? ''),
         lectureConfirmed: String(row[29] ?? ''),
         lectureAbsenceReason: String(row[49] ?? ''),
-        papersComplete: papersComplete(checklist),
+        activationNotActivatedReason: String(row[50] ?? ''),
+        papersComplete: papersComplete(checklist, vehicleType, vehiclePlan),
         missing,
         missingLabels: missing.map((t) => PAPER_TYPE_LABELS_AR[t]),
       },
@@ -142,8 +157,8 @@ export async function POST(request: NextRequest) {
     if (!candidateId) {
       return NextResponse.json({ success: false, error: 'معرّف المرشح مطلوب' }, { status: 400 });
     }
-    if (action !== 'register' && action !== 'attend') {
-      return NextResponse.json({ success: false, error: 'الإجراء غير معروف (register أو attend)' }, { status: 400 });
+    if (action !== 'register' && action !== 'attend' && action !== 'will_not_attend') {
+      return NextResponse.json({ success: false, error: 'الإجراء غير معروف (register أو attend أو will_not_attend)' }, { status: 400 });
     }
     const store = getRecruitmentV2Store();
     const row = await loadCandidateRow(store, candidateId);
@@ -181,20 +196,38 @@ export async function POST(request: NextRequest) {
       }
       const docs = await store.listDocs(candidateId);
       const checklist = buildChecklistFromDocs(docs);
+      // P2-10 — reschedule: the currently registered lecture (if any) is
+      // passed so the engine marks the result; the Friday + papers rules
+      // are re-checked for the new date, and an attended lecture blocks.
+      const existingLectureDateIso = String(row[9] ?? '').trim();
+      const alreadyAttended = String(row[8] ?? '').trim() === 'حضر';
       const result = registerLecture({
         candidateId,
         lectureDateIso,
         checklist,
         exception,
         mohamedUserId: getMohamedUserId(),
+        vehicleType: String(row[VEHICLE_COL] ?? ''),
+        vehiclePlan: String(row[VEHICLE_PLAN_COL] ?? ''),
+        existingLectureDateIso: existingLectureDateIso || null,
+        alreadyAttended,
       });
       if (!result.ok) {
         return NextResponse.json({ success: false, error: result.error }, { status: 400 });
       }
-      await store.updateCandidateCells(candidateId, {
+      // A reschedule replaces the old lecture: clear its attendance /
+      // confirmation / absence record so the new date awaits confirmation.
+      // A first registration only writes the two date cells.
+      const cells: Record<number, string> = {
         28: lectureDateIso,
         9: lectureDateIso,
-      });
+      };
+      if (result.lecture.rescheduled) {
+        cells[8] = '';
+        cells[29] = 'غير مؤكد';
+        cells[49] = '';
+      }
+      await store.updateCandidateCells(candidateId, cells);
       await store.appendFunnelEvent(
         buildFunnelEvent({
           candidateId,
@@ -204,11 +237,60 @@ export async function POST(request: NextRequest) {
           governorate,
           note: result.lecture.exceptionApplied
             ? `محاضرة ${lectureDateIso} — باستثناء من محمد: ${exceptionReason}`
-            : `محاضرة ${lectureDateIso}`,
+            : result.lecture.rescheduled
+              ? `إعادة جدولة المحاضرة من ${existingLectureDateIso} إلى ${lectureDateIso}`
+              : `محاضرة ${lectureDateIso}`,
           createdAtIso: nowIso,
         })
       );
       return NextResponse.json({ success: true, data: result.lecture });
+    }
+
+    // action === 'will_not_attend' (P2-11) — after an absence, the rider
+    // will not attend at all. Requires a registered lecture, no confirmed
+    // attendance, and a written reason (enforced by the engine).
+    if (action === 'will_not_attend') {
+      const lectureDateIso = String(row[9] ?? '').trim();
+      if (!lectureDateIso) {
+        return NextResponse.json(
+          { success: false, error: 'لا توجد محاضرة مسجلة لهذا المرشح — سجّل المحاضرة أولاً' },
+          { status: 400 }
+        );
+      }
+      if (String(row[8] ?? '').trim() === 'حضر') {
+        return NextResponse.json(
+          { success: false, error: 'تم تأكيد حضور المحاضرة بالفعل — لا يمكن تسجيل "لن يحضر أبداً"' },
+          { status: 400 }
+        );
+      }
+      const result = confirmLectureAttendance({
+        candidateId,
+        lectureDateIso,
+        attended: false,
+        absenceReason: body.absenceReason,
+        willNotAttend: true,
+      });
+      if (!result.ok) {
+        return NextResponse.json({ success: false, error: result.error }, { status: 400 });
+      }
+      await store.updateCandidateCells(candidateId, {
+        9: lectureDateIso,
+        8: LECTURE_WILL_NOT_ATTEND_VALUE,
+        29: 'غير مؤكد',
+        49: result.attendance.absenceReason ?? '',
+      });
+      await store.appendFunnelEvent(
+        buildFunnelEvent({
+          candidateId,
+          type: 'lecture_absent',
+          actorUserId: actorCode,
+          actorRole: String(auth.decoded.role ?? ''),
+          governorate,
+          note: `لن يحضر المحاضرة أبداً (محاضرة ${lectureDateIso}): ${result.attendance.absenceReason ?? ''}`,
+          createdAtIso: nowIso,
+        })
+      );
+      return NextResponse.json({ success: true, data: result.attendance });
     }
 
     // action === 'attend'

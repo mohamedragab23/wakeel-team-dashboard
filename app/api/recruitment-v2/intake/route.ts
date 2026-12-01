@@ -80,6 +80,8 @@ export async function GET(request: NextRequest) {
         phone: String(row[PHONE_COL] ?? ''),
         governorate: String(row[GOVERNORATE_COL] ?? ''),
         adId: String(row[CANDIDATE_V2_COLS.sourceAdId] ?? ''),
+        vehiclePlan: String(row[CANDIDATE_V2_COLS.vehiclePlan] ?? ''),
+        vehicleType: String(row[22] ?? ''),
         papersStatus: String(row[CANDIDATE_V2_COLS.papersStatus] ?? ''),
         appointmentStatus: String(row[CANDIDATE_V2_COLS.appointmentStatus] ?? ''),
         contacted: last ? !!last.payload?.contacted : null,
@@ -108,6 +110,9 @@ export async function POST(request: NextRequest) {
       adId: String(body.adId ?? ''),
       adTitle: String(body.adTitle ?? ''),
       notes: String(body.notes ?? ''),
+      workedBefore:
+        body.workedBefore === 'نعم' ? 'نعم' : body.workedBefore === 'لا' ? 'لا' : undefined,
+      vehiclePlan: String(body.vehiclePlan ?? ''),
     };
     const problems = validateIntakeInput(input);
     if (problems.length) {
@@ -124,8 +129,8 @@ export async function POST(request: NextRequest) {
     const girlId = String(auth.decoded.code ?? '');
     const girlName = String(auth.decoded.name ?? girlId);
     const candidateId = generateCandidateId();
-    const { row57 } = buildIntakeCandidate(input, girlId, candidateId);
-    await store.appendCandidateRow(row57);
+    const { row58, vehiclePlan } = buildIntakeCandidate(input, girlId, candidateId);
+    await store.appendCandidateRow(row58);
 
     const event = buildGirlIntakeEvent({
       candidateId,
@@ -149,7 +154,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: { candidateId, notifiedManager: manager?.userId ?? null },
+      data: { candidateId, vehiclePlan, notifiedManager: manager?.userId ?? null },
     });
   } catch (e) {
     if (e instanceof RecruitmentV2Error) {

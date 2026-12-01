@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractBearerToken } from '@/lib/requestAuth';
 import { verifyToken } from '@/lib/auth';
+import { getAllSupervisors } from '@/lib/adminService';
 import { assertRecruitmentApiAccess, actorFromJwt } from '@/lib/recruitment/recruitmentAuth';
 import {
   deleteCandidate,
@@ -17,6 +18,9 @@ import {
   assertOpsAssignmentPermission,
   validateRecruitmentV2Activation,
 } from '@/lib/recruitment/recruitmentV2';
+import { isNewFinalAssignment } from '@/lib/recruitment/phaseB';
+import { buildRiderRow } from '@/lib/recruitmentV2/riders';
+import { getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
 import { isRecruitmentV2Enabled } from '@/lib/srs014Flags';
 import { appendAuditLog } from '@/lib/auditLog';
 
@@ -214,6 +218,53 @@ export async function PUT(request: NextRequest, ctx: RouteCtx) {
       }
     }
 
+    // P0-3 — a final Ops assignment via the legacy PUT must create/update
+    // the المناديب rider row, exactly like /recruitment/v2-distribution:
+    // a rider must never show as assigned while in no supervisor's group.
+    // The rider row is written BEFORE the candidate update (same order as
+    // the distribution route), so a retry after a partial failure is safe.
+    // Only a NEW assignment triggers the write — re-saving the same
+    // supervisor is a no-op. V2-off keeps the legacy assignment-request
+    // flow untouched.
+    let riderRow: { created: boolean; sheetRow: number } | null = null;
+    if (v2On && isNewFinalAssignment(existing, patch)) {
+      const next: Candidate = { ...existing, ...patch };
+      const activated =
+        next.activationStatus === 'مفعل - تم القبول' || next.activationConfirmed === 'مؤكد';
+      if (!activated) {
+        return NextResponse.json(
+          { success: false, error: 'الإسناد النهائي متاح بعد تأكيد التفعيل' },
+          { status: 400 }
+        );
+      }
+      const supervisorCode = String(next.finalAssignedSupervisorCode ?? '').trim();
+      const supervisors = await getAllSupervisors(false);
+      const supervisor = supervisors.find((s) => s.code === supervisorCode);
+      if (!supervisor) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `المشرف «${supervisorCode}» غير موجود في ورقة المشرفين — اختر مشرفاً من القائمة`,
+          },
+          { status: 400 }
+        );
+      }
+      const built = buildRiderRow({
+        riderCode: String(next.riderCode ?? ''),
+        fullName: next.fullName,
+        phone: next.phone,
+        zone: next.zone,
+        governorate: next.governorate,
+        supervisorCode,
+        supervisorName: String(supervisor.name ?? ''),
+        activationDateIso: String(next.activationDate ?? ''),
+      });
+      if (!built.ok) {
+        return NextResponse.json({ success: false, error: built.error }, { status: 400 });
+      }
+      riderRow = await getRecruitmentV2Store().upsertRiderRow(built.row);
+    }
+
     const actor = actorFromJwt(decoded);
     const updated = await updateCandidate(id, patch, actor);
     if (!updated) {
@@ -258,7 +309,11 @@ export async function PUT(request: NextRequest, ctx: RouteCtx) {
       }).catch(() => undefined);
     }
 
-    return NextResponse.json({ success: true, data: updated });
+    return NextResponse.json({
+      success: true,
+      data: updated,
+      ...(riderRow ? { riderRow } : {}),
+    });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'حدث خطأ';
     const status =

@@ -11,10 +11,24 @@
 import { strict as assert } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { INTAKE_GOVERNORATES } from './governorates';
+import { INTAKE_GOVERNORATES, canonicalGovernorate } from './governorates';
 
 test('INTAKE_GOVERNORATES is exactly the 3 hiring governorates, no Giza', () => {
   assert.deepEqual([...INTAKE_GOVERNORATES], ['الإسكندرية', 'القاهرة', 'المنصورة']);
+});
+
+test('canonicalGovernorate maps spelling variants to the canonical name', () => {
+  assert.equal(canonicalGovernorate('الاسكندرية'), 'الإسكندرية');
+  assert.equal(canonicalGovernorate('  الإسكندرية  '), 'الإسكندرية');
+  assert.equal(canonicalGovernorate('القاهره'), 'القاهرة');
+  assert.equal(canonicalGovernorate('المنصوره'), 'المنصورة');
+  assert.equal(canonicalGovernorate('القاهرة'), 'القاهرة');
+  assert.equal(canonicalGovernorate(''), '');
+});
+
+test('canonicalGovernorate leaves unknown governorates unchanged (still displayable)', () => {
+  assert.equal(canonicalGovernorate('الجيزة'), 'الجيزة');
+  assert.equal(canonicalGovernorate('أسيوط'), 'أسيوط');
 });
 
 test('governorates.ts has no imports — it must stay client-safe', () => {
