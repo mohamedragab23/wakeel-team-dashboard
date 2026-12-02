@@ -13,6 +13,13 @@
  *   references driveFileIds; the upload itself is a later phase.
  * - Insurance declaration carries the family contacts; at least 2 contacts
  *   are required (same rule as the existing V2 engine).
+ * - Aliased documents (Mohamed 2026-12-02): the NDA pledge and the
+ *   social-media papers are the SAME single document ("التعهد هو هو
+ *   السوشيال ميديا") — one upload satisfies both slots. Likewise the
+ *   selfie and the white-background photo are interchangeable ("لو فيه
+ *   صورة سيلفي مش لازم صورة اليونيفورم والعكس صحيح") — one uploaded
+ *   photo satisfies both slots. Each pair is listed only once in the
+ *   missing list when neither is present.
  */
 
 import {
@@ -206,8 +213,14 @@ export function receiptProblems(receipts: readonly Receipt[]): string[] {
  * item). Vehicle branching: bicycle riders never miss a license, and
  * neither do rent/installments riders (no vehicle yet) — see
  * isLicenseRequired. `vehiclePlan` (col 57) decides when recorded;
- * `vehicleType` (col 22) is the legacy fallback. Social-media papers
- * (P1-5) are required for every rider.
+ * `vehicleType` (col 22) is the legacy fallback.
+ *
+ * Aliased pairs (Mohamed 2026-12-02) — one upload satisfies both slots:
+ * - NDA pledge / social-media papers: the SAME single document.
+ * - Selfie / white-background photo: interchangeable.
+ * When neither side of a pair is present the item is listed ONCE
+ * (under the first type: 'uniform_selfie', 'nda_pledge'); the existing
+ * labels are unchanged.
  */
 export function missingPapers(
   checklist: PapersChecklist,
@@ -221,8 +234,9 @@ export function missingPapers(
     if (!hasRef(checklist.licenseFront)) missing.push('license_front');
     if (!hasRef(checklist.licenseBack)) missing.push('license_back');
   }
-  if (!hasRef(checklist.uniformSelfie)) missing.push('uniform_selfie');
-  if (!hasRef(checklist.whiteBackgroundPhoto)) missing.push('white_background_photo');
+  if (!hasRef(checklist.uniformSelfie) && !hasRef(checklist.whiteBackgroundPhoto)) {
+    missing.push('uniform_selfie');
+  }
   const insurance = checklist.insuranceDeclaration;
   if (!hasRef(insurance)) {
     missing.push('insurance_declaration');
@@ -230,8 +244,9 @@ export function missingPapers(
     missing.push('insurance_declaration');
   }
   if (receiptProblems(checklist.receipts).length > 0) missing.push('receipt');
-  if (!hasRef(checklist.ndaPledge)) missing.push('nda_pledge');
-  if (!hasRef(checklist.socialMediaPapers)) missing.push('social_media_papers');
+  if (!hasRef(checklist.ndaPledge) && !hasRef(checklist.socialMediaPapers)) {
+    missing.push('nda_pledge');
+  }
   return missing;
 }
 
