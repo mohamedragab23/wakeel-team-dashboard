@@ -28,6 +28,7 @@ import {
 } from '@/lib/recruitmentV2/funnel';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import { filterContactRows } from '@/lib/recruitmentV2/contactList';
+import { findLinkedReactivation } from '@/lib/recruitmentV2/reactivationRouting';
 import {
   CANDIDATE_V2_COLS,
   getRecruitmentV2Store,
@@ -57,6 +58,10 @@ async function requireManagerOrAdmin(request: NextRequest): Promise<
 
 const PHONE_COL = 2;
 const GOVERNORATE_COL = 24;
+// 2026-12-02 — reactivation routing: workedBefore lives on col 23,
+// the linked rider code on col 40 (written at activation / link time).
+const WORKED_BEFORE_COL = 23;
+const RIDER_CODE_COL = 40;
 
 function managerGovernorate(decoded: Decoded): string {
   return String(decoded.dataZone ?? '').trim();
@@ -80,12 +85,28 @@ export async function GET(request: NextRequest) {
     // governorate-scoped for managers — office-entered candidates
     // (empty sourceGirl) are included, archived rows are not.
     const mine = filterContactRows(rows, { isManager, governorate: gov });
+    // 2026-12-02 — reactivation routing: load the reactivation
+    // records once (same governorate scoping as the reactivation GET)
+    // so the lectures page can link each workedBefore candidate to
+    // his record and route his lecture through the no-gate
+    // reactivation flow instead of the generic gated route.
+    const allReactivations = await store.listReactivations();
+    const reactivations = isManager
+      ? allReactivations.filter((r) => canManagerAccessCandidate(gov, r.governorate))
+      : allReactivations;
     const out = [];
     for (const row of mine) {
       const candidateId = String(row[0] ?? '').trim();
       const events = await store.listFunnelEvents(candidateId);
       const contacts = eventsForCandidate(events, candidateId).filter((e) => e.type === 'manager_contact');
       const last = contacts[contacts.length - 1];
+      const linkedReactivation = findLinkedReactivation(
+        {
+          riderCode: String(row[RIDER_CODE_COL] ?? ''),
+          phone: String(row[PHONE_COL] ?? ''),
+        },
+        reactivations
+      );
       out.push({
         candidateId,
         fullName: String(row[1] ?? ''),
@@ -108,7 +129,25 @@ export async function GET(request: NextRequest) {
         lectureAbsenceReason: String(row[49] ?? ''),
         activationStatus: String(row[10] ?? ''),
         activationNotActivatedReason: String(row[50] ?? ''),
-        riderCode: String(row[40] ?? ''),
+        riderCode: String(row[RIDER_CODE_COL] ?? ''),
+        // 2026-12-02 — reactivation routing: 'نعم' means this
+        // candidate worked at Talabat before; his lecture goes through
+        // the reactivation flow (no papers gate). `reactivation` is
+        // the linked record (by code, else by phone) or null when no
+        // reactivation has been confirmed yet — the page then offers
+        // the confirm action first.
+        workedBefore: String(row[WORKED_BEFORE_COL] ?? ''),
+        reactivation: linkedReactivation
+          ? {
+              reactivationId: linkedReactivation.reactivationId,
+              riderCode: linkedReactivation.riderCode,
+              lectureDateIso: linkedReactivation.lectureDateIso,
+              lectureAttendance: linkedReactivation.lectureAttendance,
+              lectureAbsenceReason: linkedReactivation.lectureAbsenceReason,
+              activationDateIso: linkedReactivation.activationDateIso,
+              activationConfirmed: linkedReactivation.activationConfirmed,
+            }
+          : null,
       });
     }
     out.reverse();
