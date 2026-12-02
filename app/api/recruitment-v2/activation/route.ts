@@ -93,6 +93,27 @@ export async function POST(request: NextRequest) {
     }
     const lectureDateIso = String(row[9] ?? '').trim();
     const attendance = String(row[8] ?? '').trim();
+    // 2026-12-02 — reactivation routing: a workedBefore candidate
+    // (col 23 = 'نعم') is activated through the reactivation flow
+    // (confirm-activation on the reactivation record, verified against
+    // the reactivation import tab), never through the new-rider
+    // activation (which reads the activated-riders tab). Already
+    // activated rows keep their existing "already activated" response
+    // below, so the guard only fires for not-yet-activated rows.
+    const WORKED_BEFORE_COL = 23;
+    if (
+      String(row[WORKED_BEFORE_COL] ?? '').trim() === 'نعم' &&
+      String(row[10] ?? '').trim() !== ACTIVATION_STATUS_VALUE
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'هذا الطيار اشتغل قبل كده — تفعيله بيتم من مسار إعادة التفعيل (صفحة إعادة التفعيل)، مش من المسار العادي.',
+        },
+        { status: 400 }
+      );
+    }
     if (!lectureDateIso || attendance !== 'حضر') {
       // P2-13 — persist WHY it did not activate (col 50,
       // activationNotActivatedReason) so the reason is visible later on
