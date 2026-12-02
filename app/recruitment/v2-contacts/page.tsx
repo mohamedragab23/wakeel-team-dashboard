@@ -85,7 +85,7 @@ export default function ManagerContactsPage() {
   return (
     <div dir="rtl" lang="ar" className="space-y-4">
       <p className="text-sm opacity-70">
-        {governorate ? `إدخالات محافظة ${governorate} — سجّل نتيجة التواصل مع كل متقدم.` : 'كل إدخالات البنات.'}
+        {governorate ? `إدخالات محافظة ${governorate} — سجّل نتيجة التواصل مع كل متقدم.` : 'كل المرشحين النشطين — إدخالات البنات والمتقدمين المسجلين من المكتب.'}
       </p>
       {error ? <div className="rounded-lg bg-red-900/40 border border-red-500/40 p-3 text-sm">{error}</div> : null}
       {okMsg ? <div className="rounded-lg bg-emerald-900/40 border border-emerald-500/40 p-3 text-sm">{okMsg}</div> : null}

@@ -138,6 +138,19 @@ describe('registerLecture', () => {
     });
     assert.equal(res.ok, false);
   });
+  it('says how many of the 2 receipts are recorded (walkthrough 2026-12-01)', () => {
+    // Everything complete except exactly 1 of the 2 amanah receipts.
+    const oneReceipt = { ...fullChecklist(), receipts: [RECEIPT] };
+    const res = registerLecture({
+      candidateId: 'cand_1',
+      lectureDateIso: '2026-12-05', // Saturday
+      checklist: oneReceipt,
+      mohamedUserId: MOHAMED,
+    });
+    assert.equal(res.ok, false);
+    if (res.ok) return;
+    assert.match(res.error, /مسجل 1 من 2/);
+  });
 });
 
 describe('confirmLectureAttendance', () => {

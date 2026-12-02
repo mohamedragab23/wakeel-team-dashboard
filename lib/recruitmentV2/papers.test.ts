@@ -11,6 +11,7 @@ import {
   emptyPapersChecklist,
   isBicycleVehicle,
   isLicenseRequired,
+  missingPaperLabels,
   missingPapers,
   papersComplete,
   papersStatus,
@@ -280,5 +281,25 @@ describe('canRegisterLecture', () => {
       canRegisterLecture(noLicense, null, MOHAMED, 'موتوسيكل', 'موتوسيكل').allowed,
       false
     );
+  });
+});
+
+describe('missingPaperLabels', () => {
+  it('a complete checklist has no labels', () => {
+    assert.deepEqual(missingPaperLabels(fullChecklist()), []);
+  });
+  it('one of two receipts recorded says so explicitly (مسجل 1 من 2)', () => {
+    const c = fullChecklist();
+    c.receipts = [amanahReceipt()];
+    const labels = missingPaperLabels(c);
+    assert.equal(labels.length, 1);
+    assert.match(labels[0], /مسجل 1 من 2/);
+    assert.match(labels[0], /10,000 جنيه/);
+  });
+  it('zero receipts uses the full static label (names the 2 copies)', () => {
+    const labels = missingPaperLabels(emptyPapersChecklist());
+    const receiptLabel = labels.find((l) => l.includes('إيصالا الأمانة'));
+    assert.ok(receiptLabel);
+    assert.match(receiptLabel, /مرتين/);
   });
 });

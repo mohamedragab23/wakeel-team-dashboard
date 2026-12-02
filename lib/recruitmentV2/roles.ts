@@ -144,6 +144,44 @@ export function findManagerForGovernorate(
 }
 
 /**
+ * The dedicated manager for a governorate: the manager whose dataZone
+ * list has EXACTLY one entry, equal to the target governorate. A general
+ * manager (WA-020, dataZone = all 3 governorates) is never dedicated —
+ * he covers the governorate, but he is not its manager.
+ */
+export function findDedicatedManagerForGovernorate(
+  managers: readonly ManagerProfile[],
+  governorate: unknown
+): ManagerProfile | null {
+  const want = normalizeGovernorate(governorate);
+  if (!want) return null;
+  for (const m of managers) {
+    const zones = splitManagerGovernorates(m.governorate);
+    if (zones.length === 1 && zones[0] === want) return m;
+  }
+  return null;
+}
+
+/**
+ * Who should a girl-intake notification go to? The governorate's
+ * dedicated manager first (walkthrough 2026-12-01: the old
+ * first-match lookup returned WA-020, the general manager listed
+ * before WA-023, so Alexandria notifications went to the wrong
+ * manager). Falls back to the first manager covering the governorate
+ * when there is no dedicated one (e.g. only the general manager),
+ * else null (broadcast).
+ */
+export function resolveGovernorateManager(
+  managers: readonly ManagerProfile[],
+  governorate: unknown
+): ManagerProfile | null {
+  return (
+    findDedicatedManagerForGovernorate(managers, governorate) ??
+    findManagerForGovernorate(managers, governorate)
+  );
+}
+
+/**
  * Who should a girl-intake notification be addressed to?
  * Exactly one manager for the governorate → that manager's userId.
  * None, or more than one (e.g. a general manager covering all governorates

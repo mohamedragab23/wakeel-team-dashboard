@@ -17,7 +17,7 @@
 import { lectureDateError } from './activation';
 import {
   canRegisterLecture,
-  PAPER_TYPE_LABELS_AR,
+  missingPaperLabels,
   type LectureGateResult,
   type PapersChecklist,
 } from './papers';
@@ -83,7 +83,14 @@ export function registerLecture(input: {
     input.vehiclePlan
   );
   if (!gate.allowed) {
-    const missing = gate.missing.map((t) => PAPER_TYPE_LABELS_AR[t]).join('، ');
+    // missingPaperLabels (not the bare labels): it counts receipt
+    // progress — "مسجل 1 من 2" — so the manager can tell how many of
+    // the two required amanah receipts are already recorded.
+    const missing = missingPaperLabels(
+      input.checklist,
+      input.vehicleType,
+      input.vehiclePlan
+    ).join('، ');
     return {
       ok: false,
       error:
