@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { authFetch } from '@/lib/authFetch';
+import { displayEgyptianPhone } from '@/lib/recruitmentV2/searchNormalize';
+import { CONTACT_RELATIONSHIP_VALUES } from '@/lib/recruitment/types';
 
 const PAPER_TYPES = [
   { type: 'id_card_front', label: 'بطاقة الرقم القومي — الوجه' },
@@ -33,6 +35,39 @@ type DocRow = {
   uploadedAt: string;
 };
 
+/** A stored family contact (contacts tab — GET /api/recruitment/candidates/[id]/contacts). */
+type StoredContact = {
+  contactId: string;
+  name: string;
+  relationship: string;
+  relationshipOther: string;
+  phone: string;
+};
+
+/** One contact slot in the insurance form (2 required + 1 optional). */
+type FamilyContactForm = {
+  name: string;
+  relationship: string;
+  relationshipOther: string;
+  phone: string;
+};
+
+const emptyFamilyContact = (): FamilyContactForm => ({
+  name: '',
+  relationship: '',
+  relationshipOther: '',
+  phone: '',
+});
+
+async function fetchStoredContacts(candidateId: string): Promise<StoredContact[]> {
+  const res = await authFetch(
+    `/api/recruitment/candidates/${encodeURIComponent(candidateId)}/contacts`
+  );
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || 'تعذر قراءة جهات اتصال الأهل المسجلة');
+  return Array.isArray(json.data) ? (json.data as StoredContact[]) : [];
+}
+
 export default function CandidateDocumentsPage() {
   const [candidateId, setCandidateId] = useState('');
   const [candidateInput, setCandidateInput] = useState('');
@@ -55,8 +90,25 @@ export default function CandidateDocumentsPage() {
   const [docType, setDocType] = useState<string>('id_card_front');
   const [amountEgp, setAmountEgp] = useState('10000');
   const [dateIso, setDateIso] = useState('');
-  const [familyCount, setFamilyCount] = useState('');
+  // Fix 6 — real family contacts (name + relationship + phone) instead
+  // of the old count-only input: 2 required slots + 1 optional.
+  const [familyContacts, setFamilyContacts] = useState<FamilyContactForm[]>([
+    emptyFamilyContact(),
+    emptyFamilyContact(),
+    emptyFamilyContact(),
+  ]);
+  const [contacts, setContacts] = useState<StoredContact[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Stored contacts are display-only here (best-effort: a contacts-tab
+  // failure must not block the documents themselves).
+  const loadContacts = useCallback(async (id: string) => {
+    try {
+      setContacts(await fetchStoredContacts(id));
+    } catch {
+      // Keep the current list; the documents load below still proceeds.
+    }
+  }, []);
 
   const load = useCallback(async (id: string) => {
     setLoading(true);
@@ -70,12 +122,13 @@ export default function CandidateDocumentsPage() {
       setDocs(json.data.docs || []);
       setComplete(!!json.data.papersComplete);
       setMissingLabels(json.data.missingLabelsAr || []);
+      await loadContacts(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'حدث خطأ');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadContacts]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -105,6 +158,10 @@ export default function CandidateDocumentsPage() {
     }
   }
 
+  function updateFamilyContact(index: number, patch: Partial<FamilyContactForm>) {
+    setFamilyContacts((prev) => prev.map((c, i) => (i === index ? { ...c, ...patch } : c)));
+  }
+
   async function submitUpload(e: React.FormEvent) {
     e.preventDefault();
     setError('');
@@ -114,31 +171,118 @@ export default function CandidateDocumentsPage() {
       setError('اختار صورة المستند أولاً');
       return;
     }
-    const form = new FormData();
-    form.set('candidateId', candidateId);
-    form.set('docType', docType);
-    form.set('photo', file);
-    if (docType === 'receipt') {
-      form.set('amountEgp', amountEgp);
-      form.set('dateIso', dateIso);
-    }
-    if (docType === 'insurance_declaration') {
-      form.set('familyContactsCount', familyCount);
+    if (!candidateId) {
+      setError('اختار المرشح أولاً');
+      return;
     }
     setLoading(true);
     try {
+      // Fix 6 — insurance declaration: save the REAL contacts first,
+      // then upload the document with familyContactsCount = the total
+      // active contacts. Any contact failure stops the upload.
+      let familyContactsCount: number | null = null;
+      if (docType === 'insurance_declaration') {
+        // (1) Fresh GET first: count the contacts already stored.
+        const stored = await fetchStoredContacts(candidateId);
+        setContacts(stored);
+        const entered = familyContacts.filter(
+          (c) => c.name.trim() || c.phone.trim() || c.relationship.trim() || c.relationshipOther.trim()
+        );
+        entered.forEach((c, i) => {
+          if (!c.name.trim() || !c.phone.trim()) {
+            throw new Error(`جهة الاتصال ${i + 1}: الاسم ورقم الهاتف مطلوبان`);
+          }
+          if (!(CONTACT_RELATIONSHIP_VALUES as readonly string[]).includes(c.relationship)) {
+            throw new Error(`جهة الاتصال ${i + 1}: اختار صلة القرابة`);
+          }
+          if (c.relationship === 'أخرى' && !c.relationshipOther.trim()) {
+            throw new Error(`جهة الاتصال ${i + 1}: وضّح صلة القرابة عند اختيار "أخرى"`);
+          }
+        });
+        if (stored.length + entered.length < 2) {
+          throw new Error(
+            `سجّل جهتَي اتصال على الأقل من الأهل قبل رفع الإقرار — المسجل حالياً ${stored.length}، املأ بيانات جهتين`
+          );
+        }
+        if (stored.length + entered.length > 3) {
+          throw new Error(
+            `الحد الأقصى 3 جهات اتصال — المسجل حالياً ${stored.length}، احذف بيانات زائدة قبل الرفع`
+          );
+        }
+        // (2) Save each entered contact; a failure shows the error and
+        // the document is NOT uploaded.
+        for (const c of entered) {
+          const res = await authFetch(
+            `/api/recruitment/candidates/${encodeURIComponent(candidateId)}/contacts`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                name: c.name.trim(),
+                relationship: c.relationship,
+                relationshipOther: c.relationshipOther.trim(),
+                phone: c.phone.trim(),
+              }),
+            }
+          );
+          const json = await res.json();
+          if (!json.success) throw new Error(json.error || 'تعذر حفظ جهة اتصال');
+        }
+        familyContactsCount = stored.length + entered.length;
+      }
+
+      const form = new FormData();
+      form.set('candidateId', candidateId);
+      form.set('docType', docType);
+      form.set('photo', file);
+      if (docType === 'receipt') {
+        form.set('amountEgp', amountEgp);
+        form.set('dateIso', dateIso);
+      }
+      if (docType === 'insurance_declaration' && familyContactsCount != null) {
+        form.set('familyContactsCount', String(familyContactsCount));
+      }
       const res = await authFetch('/api/recruitment-v2/documents', { method: 'POST', body: form });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'فشل رفع المستند');
-      setOkMsg('تم رفع المستند.');
-      setDocs(json.data.docs ?? docs);
-      setComplete(!!json.data.papersComplete);
-      setMissingLabels(json.data.missingLabelsAr || []);
-      if (fileRef.current) fileRef.current.value = '';
-      await load(candidateId);
+
+      // Fix 9 — the server returns the fresh docs list (data.docs).
+      // Claim success ONLY if it contains the newly created docId;
+      // otherwise show an error and fall back to a reload (no success
+      // message). No redundant load() after a confirmed upload — the
+      // response docs are already fresh.
+      const returnedDocs: DocRow[] | undefined = Array.isArray(json.data?.docs)
+        ? (json.data.docs as DocRow[])
+        : undefined;
+      const newDocId: string | undefined = json.data?.doc?.docId;
+      if (returnedDocs && newDocId) {
+        if (!returnedDocs.some((d) => d.docId === newDocId)) {
+          await load(candidateId);
+          throw new Error('تم الرفع لكن لم يظهر السجل — حدّث الصفحة أو أعد المحاولة');
+        }
+        setDocs(returnedDocs);
+        setComplete(!!json.data.papersComplete);
+        setMissingLabels(json.data.missingLabelsAr || []);
+        setOkMsg(
+          json.data.papersStatusWriteFailed
+            ? 'تم رفع المستند. — تنبيه: تعذّر تحديث حالة الورق في الشيت، وستُحدَّث تلقائياً عند تسجيل المحاضرة.'
+            : 'تم رفع المستند.'
+        );
+        if (fileRef.current) fileRef.current.value = '';
+        if (docType === 'insurance_declaration') {
+          setFamilyContacts([emptyFamilyContact(), emptyFamilyContact(), emptyFamilyContact()]);
+          await loadContacts(candidateId);
+        }
+      } else {
+        // Older response shape without docs — fall back to a reload.
+        await load(candidateId);
+        setOkMsg('تم رفع المستند.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'حدث خطأ');
     } finally {
+      // Runs on every path (success, server error, confirmation failure)
+      // so the button always re-enables.
       setLoading(false);
     }
   }
@@ -217,7 +361,7 @@ export default function CandidateDocumentsPage() {
                     className="w-full text-right py-2 hover:bg-white/5 rounded px-1"
                   >
                     <span className="font-bold text-sm">{m.fullName}</span>
-                    <span className="text-sm opacity-70" dir="ltr"> — {m.phone}</span>
+                    <span className="text-sm opacity-70" dir="ltr"> — {displayEgyptianPhone(m.phone)}</span>
                     <span className="text-sm opacity-70"> — {m.governorate}</span>
                   </button>
                 </li>
@@ -233,7 +377,7 @@ export default function CandidateDocumentsPage() {
         <>
           <section className="rounded-xl border border-[rgba(255,255,255,0.10)] p-4">
             <h2 className="font-bold">{candidate.fullName}</h2>
-            <p className="text-sm opacity-70" dir="ltr">{candidate.phone}</p>
+            <p className="text-sm opacity-70" dir="ltr">{displayEgyptianPhone(candidate.phone)}</p>
             <p className="text-sm opacity-70">{candidate.governorate}{candidate.vehicleType ? ` — ${candidate.vehicleType}` : ''}{candidate.vehiclePlan ? ` — ${candidate.vehiclePlan}` : ''}</p>
             {isBicycle ? (
               <p className="text-sm text-cyan-300 mt-1">شغال بعجلة — الرخصة مش مطلوبة، البطاقة بس (وجه وظهر).</p>
@@ -252,6 +396,26 @@ export default function CandidateDocumentsPage() {
             <p className="text-xs opacity-60 mt-1">
               الورق لازم يكون مكتمل قبل تسجيل المحاضرة، إلا باستثناء من محمد (مدير النظام).
             </p>
+          </section>
+
+          <section className="rounded-xl border border-[rgba(255,255,255,0.10)] p-4">
+            <h2 className="font-bold mb-3">جهات اتصال الأهل المسجلة ({contacts.length})</h2>
+            {contacts.length === 0 ? (
+              <p className="text-sm opacity-70">لا توجد جهات اتصال مسجلة بعد — سجّل جهتين على الأقل عند رفع إقرار التأمين (مطلوب 2، حد أقصى 3).</p>
+            ) : (
+              <ul className="text-sm space-y-1">
+                {contacts.map((c) => (
+                  <li key={c.contactId}>
+                    <span className="font-bold">{c.name}</span>
+                    {' — '}
+                    {c.relationship}
+                    {c.relationship === 'أخرى' && c.relationshipOther ? ` (${c.relationshipOther})` : ''}
+                    {' — '}
+                    <span dir="ltr">{displayEgyptianPhone(c.phone)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="rounded-xl border border-[rgba(255,255,255,0.10)] p-4">
@@ -279,10 +443,66 @@ export default function CandidateDocumentsPage() {
                 </>
               ) : null}
               {docType === 'insurance_declaration' ? (
-                <label className="grid gap-1 text-sm">
-                  عدد جهات اتصال الأهل في الإقرار
-                  <input value={familyCount} onChange={(e) => setFamilyCount(e.target.value)} inputMode="numeric" className="rounded-lg bg-black/30 border border-white/10 px-3 py-2" placeholder="2 على الأقل" />
-                </label>
+                <div className="grid gap-3 rounded-lg border border-white/10 p-3">
+                  <p className="text-sm font-bold">جهات اتصال الأهل في الإقرار (مطلوب 2 على الأقل — حد أقصى 3)</p>
+                  <p className="text-xs opacity-70">
+                    المسجل حالياً: {contacts.length}
+                    {contacts.length < 2
+                      ? ' — سجّل جهتين قبل رفع الإقرار (املأ البيانات تحت، وهتتحفظ بأسمائها وأرقامها قبل رفع الصورة).'
+                      : ' — مكتمل الحد الأدنى، تقدر تضيف جهة تالتة اختيارية.'}
+                  </p>
+                  {familyContacts.map((c, i) => (
+                    <fieldset key={i} className="grid gap-2 rounded-lg bg-black/20 p-3">
+                      <legend className="text-sm font-bold px-1">
+                        {i < 2 ? `جهة اتصال ${i + 1} (مطلوبة)` : 'جهة اتصال 3 (اختيارية)'}
+                      </legend>
+                      <label className="grid gap-1 text-sm">
+                        الاسم *
+                        <input
+                          value={c.name}
+                          onChange={(e) => updateFamilyContact(i, { name: e.target.value })}
+                          className="rounded-lg bg-black/30 border border-white/10 px-3 py-2"
+                          placeholder="اسم جهة الاتصال"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-sm">
+                        صلة القرابة *
+                        <select
+                          value={c.relationship}
+                          onChange={(e) => updateFamilyContact(i, { relationship: e.target.value })}
+                          className="rounded-lg bg-black/30 border border-white/10 px-3 py-2"
+                        >
+                          <option value="">اختار صلة القرابة</option>
+                          {CONTACT_RELATIONSHIP_VALUES.map((r) => (
+                            <option key={r} value={r}>{r}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {c.relationship === 'أخرى' ? (
+                        <label className="grid gap-1 text-sm">
+                          وضّح صلة القرابة *
+                          <input
+                            value={c.relationshipOther}
+                            onChange={(e) => updateFamilyContact(i, { relationshipOther: e.target.value })}
+                            className="rounded-lg bg-black/30 border border-white/10 px-3 py-2"
+                            placeholder="مثال: ابن عم / جار"
+                          />
+                        </label>
+                      ) : null}
+                      <label className="grid gap-1 text-sm">
+                        رقم الهاتف *
+                        <input
+                          value={c.phone}
+                          onChange={(e) => updateFamilyContact(i, { phone: e.target.value })}
+                          inputMode="tel"
+                          dir="ltr"
+                          className="rounded-lg bg-black/30 border border-white/10 px-3 py-2 text-right"
+                          placeholder="01xxxxxxxxx"
+                        />
+                      </label>
+                    </fieldset>
+                  ))}
+                </div>
               ) : null}
               <label className="grid gap-1 text-sm">
                 صورة المستند *

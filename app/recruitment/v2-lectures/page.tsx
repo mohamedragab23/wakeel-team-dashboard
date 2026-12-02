@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { authFetch } from '@/lib/authFetch';
 import { getStoredUser } from '@/lib/clientSession';
+import {
+  nameMatchesQuery,
+  phoneMatchesQuery,
+} from '@/lib/recruitmentV2/searchNormalize';
 
 type IntakeRow = {
   candidateId: string;
@@ -38,6 +42,16 @@ export default function LecturesPage() {
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [exceptions, setExceptions] = useState<Record<string, string>>({});
   const [isMohamed, setIsMohamed] = useState(false);
+  const [query, setQuery] = useState('');
+
+  // Client-side search by name (Arabic-insensitive) or phone
+  // (digit-normalized, so 010… matches a stored 10… number).
+  const q = query.trim();
+  const filtered = !q
+    ? rows
+    : rows.filter(
+        (r) => nameMatchesQuery(r.fullName, q) || phoneMatchesQuery(r.phone, q)
+      );
 
   useEffect(() => {
     try {
@@ -194,11 +208,33 @@ export default function LecturesPage() {
       )}
       {!loading && rows.length === 0 && (
         <p className="text-sm text-[rgba(234,240,255,0.7)]">
-          لا توجد إدخالات بعد — بنات الإعلانات يسجّلن المتقدمين من صفحة الإدخال.
+          لا توجد إدخالات بعد — بنات الإعلانات يسجّلن المتقدمين من صفحة
+          الإدخال، أو سجّل مسئول التعيينات متقدماً من المكتب.
+        </p>
+      )}
+      {!loading && rows.length > 0 && (
+        <div className="mb-4">
+          <input
+            type="text"
+            placeholder="ابحث بالاسم أو رقم التليفون…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="w-full rounded-lg border border-[rgba(255,255,255,0.15)] bg-transparent px-3 py-2 text-sm"
+          />
+          {q && (
+            <p className="text-sm text-[rgba(234,240,255,0.7)] mt-2">
+              عرض {filtered.length} من {rows.length}
+            </p>
+          )}
+        </div>
+      )}
+      {!loading && rows.length > 0 && filtered.length === 0 && (
+        <p className="text-sm text-[rgba(234,240,255,0.7)]">
+          لا توجد نتائج مطابقة للبحث.
         </p>
       )}
       <div className="space-y-4">
-        {rows.map((r) => {
+        {filtered.map((r) => {
           const activated = r.activationStatus === 'مفعل - تم القبول';
           const attended = r.lectureAttendance === 'حضر';
           const lectureRegistered = !!r.lectureDate;

@@ -35,18 +35,21 @@ import { verifyToken } from '@/lib/auth';
 import { assertRecruitmentApiAccess, assertAdvertisingGirlApiAccess } from '@/lib/recruitment/recruitmentAuth';
 import {
   buildChecklistFromDocs,
+  confirmDocPersisted,
   searchCandidatesForDocuments,
   uploadDocumentPhoto,
   type CandidateDoc,
 } from '@/lib/recruitmentV2/documents';
 import {
+  missingPaperLabels,
   missingPapers,
   papersComplete,
-  PAPER_TYPE_LABELS_AR,
   PAPER_TYPES,
   isLicenseRequired,
   type PaperType,
 } from '@/lib/recruitmentV2/papers';
+import { computeAndWritePapersStatus } from '@/lib/recruitmentV2/papersStatus';
+import { listByCandidate } from '@/lib/recruitment/contactsStore';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import { RECEIPT_AMANAH_AMOUNT_EGP } from '@/lib/recruitmentV2/config';
 import { CANDIDATE_V2_COLS, getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
@@ -163,7 +166,22 @@ export async function GET(request: NextRequest) {
     const rows = await store.listCandidateRows();
     const row = rows.find((r) => String(r[0] ?? '').trim() === candidateId);
     const docs = await store.listDocs(candidateId);
-    const checklist = buildChecklistFromDocs(docs);
+    // Fix 6 — live family-contacts count (contacts tab) wins over the
+    // count stored on the insurance doc, but ONLY when > 0: old rows
+    // with a stored count and no contacts-tab rows keep working.
+    // A contacts-tab read failure falls back to the stored count
+    // instead of failing the whole documents lookup.
+    let liveFamilyContactsCount: number | undefined;
+    try {
+      const contacts = await listByCandidate(candidateId);
+      if (contacts.length > 0) liveFamilyContactsCount = contacts.length;
+    } catch (e) {
+      console.warn(
+        '[documents GET] تعذر قراءة جهات اتصال الأهل — استخدام العدد المسجل على الإقرار',
+        e
+      );
+    }
+    const checklist = buildChecklistFromDocs(docs, liveFamilyContactsCount);
     const vehicleType = String(row?.[VEHICLE_COL] ?? '');
     const vehiclePlan = String(row?.[VEHICLE_PLAN_COL] ?? '');
     const missing = missingPapers(checklist, vehicleType, vehiclePlan);
@@ -177,7 +195,7 @@ export async function GET(request: NextRequest) {
         docs,
         papersComplete: papersComplete(checklist, vehicleType, vehiclePlan),
         missing,
-        missingLabelsAr: missing.map((m) => PAPER_TYPE_LABELS_AR[m]),
+        missingLabelsAr: missingPaperLabels(checklist, vehicleType, vehiclePlan),
       },
     });
   } catch (e) {
@@ -267,16 +285,54 @@ export async function POST(request: NextRequest) {
     };
     await store.appendDoc(doc);
 
-    const docs = await store.listDocs(candidateId);
-    const checklist = buildChecklistFromDocs(docs);
+    // Fix 4 — false upload success (walkthrough 2026-12-01): the first
+    // social-media upload reported success but the sheet row never
+    // landed. Re-read and confirm the new docId is present before
+    // returning success; otherwise 500 with a clear Arabic error.
+    // The re-read list is also the fresh docs list returned below
+    // (Fix 9), so the client updates without a reload.
+    const confirmation = await confirmDocPersisted(store, candidateId, doc.docId);
+    if (!confirmation.persisted) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'تم رفع الصورة على Drive لكن لم يُحفظ سجل المستند في الشيت — أعد المحاولة',
+        },
+        { status: 500 }
+      );
+    }
+    const docs = confirmation.docs;
+    // Fix 6 — live family-contacts count for the checklist (same rule
+    // as GET: only when > 0, otherwise the stored count on the doc).
+    let liveFamilyContactsCount: number | undefined;
+    try {
+      const contacts = await listByCandidate(candidateId);
+      if (contacts.length > 0) liveFamilyContactsCount = contacts.length;
+    } catch {
+      // Fall back to the count stored on the insurance doc.
+    }
+    const checklist = buildChecklistFromDocs(docs, liveFamilyContactsCount);
     const missing = missingPapers(checklist, vehicleType, vehiclePlan);
+    // Fix 5(a) — write papersStatus (col 56) after a confirmed upload.
+    // A failure here must NOT fail the upload: the doc IS saved. The
+    // client is told via papersStatusWriteFailed (and the lectures
+    // register recomputes the status anyway).
+    let papersStatusWriteFailed = false;
+    try {
+      await computeAndWritePapersStatus(store, candidateId, liveFamilyContactsCount);
+    } catch (e) {
+      papersStatusWriteFailed = true;
+      console.warn('[documents POST] تعذر كتابة papersStatus للمرشح', candidateId, e);
+    }
     return NextResponse.json({
       success: true,
       data: {
         doc,
+        docs,
         papersComplete: papersComplete(checklist, vehicleType, vehiclePlan),
         missing,
-        missingLabelsAr: missing.map((m) => PAPER_TYPE_LABELS_AR[m]),
+        missingLabelsAr: missingPaperLabels(checklist, vehicleType, vehiclePlan),
+        papersStatusWriteFailed,
       },
     });
   } catch (e) {

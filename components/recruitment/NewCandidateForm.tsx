@@ -129,7 +129,7 @@ export default function NewCandidateForm({ onCreated }: Props) {
       if (form.workedBefore === 'نعم' && code && createdId) {
         await linkRiderCode(createdId, code);
       }
-      setOk('تم إضافة بيانات التعيين الجديدة بنجاح');
+      setOk(`تم إضافة بيانات التعيين الجديدة بنجاح — معرّف المرشح: ${createdId}`);
       setForm({ ...emptyForm, zone: ZONE_OPTIONS[0] as string });
       setRiderCode('');
       setLinkConfirmed(false);
@@ -193,7 +193,10 @@ export default function NewCandidateForm({ onCreated }: Props) {
                 ))}
               </select>
             </Field>
-            <Field label="العنوان التفصيلي" className="md:col-span-2">
+            {/* Required server-side when V2 is on (POST /api/recruitment/candidates
+                returns 400 without it) and canSubmit blocks on it — the label
+                must say so, otherwise the disabled button looks broken. */}
+            <Field label="العنوان التفصيلي *" className="md:col-span-2">
               <textarea
                 className={inputClass + ' min-h-[72px]'}
                 value={form.detailedAddress}

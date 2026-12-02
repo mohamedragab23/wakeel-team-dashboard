@@ -32,13 +32,14 @@ const SYNC_SHEETS = [
 
 /** Clear one sheet tab from L1 + L2 (read cache only). */
 export async function invalidateSheetCache(sheetName: string): Promise<void> {
-  const baseKey = CACHE_KEYS.sheetData(sheetName);
-  await tieredCacheDelete(baseKey);
-  for (const key of cache.keys()) {
-    if (key.startsWith(`${baseKey}::`)) {
-      await tieredCacheDelete(key);
-    }
-  }
+  // Walkthrough 2026-12-01: the old body deleted only the exact base key
+  // and looped L1 keys with the `baseKey::` prefix — the Redis copy of a
+  // range-suffixed key (e.g. `sheet:مرشحين_التعيين::مرشحين_التعيين!A:BZ`,
+  // written by getSheetData with a range override) survived, so a new
+  // candidate stayed invisible for ~15 min. tieredCacheDeleteByPrefix
+  // clears L1 by prefix AND Redis by prefix; the base key itself starts
+  // with that prefix, so it is covered too.
+  await tieredCacheDeleteByPrefix(CACHE_KEYS.sheetData(sheetName));
 }
 
 /** After performance sync / daily sheet replace — invalidate derived caches. */

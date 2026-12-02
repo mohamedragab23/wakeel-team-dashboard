@@ -18,6 +18,7 @@ import {
 import {
   deriveRecruitmentPipelineStage,
   PIPELINE_STAGE_LABELS_AR } from '@/lib/recruitment/phaseB';
+import { displayEgyptianPhone } from '@/lib/recruitmentV2/searchNormalize';
 import CandidateEditModal from './CandidateEditModal';
 import ContactLogModal from './ContactLogModal';
 import ActivityLogModal from './ActivityLogModal';
@@ -497,7 +498,9 @@ export default function CandidatesTable({ mode }: { mode: Mode }) {
               {candidates.map((c) => (
                 <tr key={c.id} className="border-b border-[rgba(255,255,255,0.06)] hover:bg-[rgba(255,255,255,0.03)]">
                   <td className="p-3">{c.fullName}</td>
-                  <td className="p-3 font-mono">{c.phone}</td>
+                  {/* Display only: Sheets stores the phone without its leading
+                      zero (numeric coercion) — restore it for display. */}
+                  <td className="p-3 font-mono">{displayEgyptianPhone(c.phone)}</td>
                   <td className="p-3">{c.vehicleType}</td>
                   <td className="p-3">{c.governorate || '—'}</td>
                   <td className="p-3">{c.zone || '—'}</td>

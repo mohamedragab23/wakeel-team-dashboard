@@ -38,6 +38,7 @@ import { logCandidateChanges } from './recruitmentActivityLog';
 import { notifyNewCandidate } from './recruitmentNotifications';
 import { normalizeIdentityPhone, normalizeNationalId, phonesMatchForDuplicate } from './phaseB';
 import { CANDIDATE_V2_HEADERS } from '@/lib/recruitmentV2/store';
+import { nameMatchesQuery, phoneMatchesQuery } from '@/lib/recruitmentV2/searchNormalize';
 
 function randomCandidateId(): string {
   return `c_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
@@ -211,13 +212,17 @@ export async function loadAllCandidates(useCache = true): Promise<Candidate[]> {
 /** فلترة وبحث */
 export function filterCandidates(candidates: Candidate[], filters: CandidateFilters): Candidate[] {
   let out = [...candidates];
-  const q = filters.q?.trim().toLowerCase();
+  const q = filters.q?.trim();
   if (q) {
+    // Walkthrough 2026-12-01: the old raw `.includes(q)` never matched a
+    // phone typed with its leading zero (stored without it — Sheets strips
+    // it) and was not Arabic-insensitive for names. Shared helpers from
+    // lib/recruitmentV2/searchNormalize.ts fix both.
     out = out.filter(
       (c) =>
-        c.fullName.toLowerCase().includes(q) ||
-        c.phone.includes(q) ||
-        c.jobAd.toLowerCase().includes(q)
+        nameMatchesQuery(c.fullName, q) ||
+        phoneMatchesQuery(c.phone, q) ||
+        nameMatchesQuery(c.jobAd, q)
     );
   }
   if (filters.contactStatus) {

@@ -10,11 +10,13 @@ import {
   canGirlAccessEntry,
   canManagerAccessCandidate,
   deriveRecruitmentRole,
+  findDedicatedManagerForGovernorate,
   findManagerForGovernorate,
   hasPermissionToken,
   isAdvertisingGirlPermissions,
   isRecruitmentManagerPermissions,
   normalizeGovernorate,
+  resolveGovernorateManager,
   resolveIntakeNotificationTarget,
   splitPermissionTokens,
 } from './roles';
@@ -154,6 +156,49 @@ describe('manager lookup for a governorate', () => {
         'الإسكندرية'
       ),
       null
+    );
+  });
+});
+
+describe('dedicated governorate manager for intake notifications (walkthrough 2026-12-01)', () => {
+  // WA-020 is the general manager (all 3 governorates) and is listed
+  // BEFORE WA-023 (Alexandria only) — the old first-match lookup sent
+  // Alexandria notifications to WA-020.
+  const managers = [
+    { userId: 'WA-020', governorate: 'الإسكندرية|القاهرة|المنصورة' },
+    { userId: 'WA-023', governorate: 'الإسكندرية' },
+  ];
+  it('Alexandria resolves to the dedicated manager WA-023, not the general manager', () => {
+    assert.deepEqual(resolveGovernorateManager(managers, 'الإسكندرية'), {
+      userId: 'WA-023',
+      governorate: 'الإسكندرية',
+    });
+    assert.deepEqual(findDedicatedManagerForGovernorate(managers, 'الإسكندرية'), {
+      userId: 'WA-023',
+      governorate: 'الإسكندرية',
+    });
+  });
+  it('a governorate with only the general manager resolves to him', () => {
+    assert.deepEqual(resolveGovernorateManager(managers, 'القاهرة'), {
+      userId: 'WA-020',
+      governorate: 'الإسكندرية|القاهرة|المنصورة',
+    });
+    assert.equal(findDedicatedManagerForGovernorate(managers, 'القاهرة'), null);
+  });
+  it('no manager resolves to null (broadcast)', () => {
+    assert.equal(resolveGovernorateManager([], 'الإسكندرية'), null);
+    assert.equal(
+      resolveGovernorateManager(
+        [{ userId: 'WA-023', governorate: 'الإسكندرية' }],
+        'المنصورة'
+      ),
+      null
+    );
+  });
+  it('dedicated matching is alef-insensitive', () => {
+    assert.equal(
+      resolveGovernorateManager(managers, 'الاسكندريه')?.userId,
+      'WA-023'
     );
   });
 });

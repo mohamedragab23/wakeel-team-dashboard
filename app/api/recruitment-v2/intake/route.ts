@@ -36,7 +36,7 @@ import {
   CANDIDATE_V2_COLS,
   getRecruitmentV2Store,
 } from '@/lib/recruitmentV2/store';
-import { managerForIntake } from '@/lib/recruitmentV2/store';
+import { resolveGovernorateManager } from '@/lib/recruitmentV2/roles';
 import { RecruitmentV2Error } from '@/lib/recruitmentV2/errors';
 
 export const dynamic = 'force-dynamic';
@@ -141,7 +141,10 @@ export async function POST(request: NextRequest) {
     await store.appendFunnelEvent(event);
 
     const managers = await store.listManagers();
-    const manager = managerForIntake(managers, input.governorate);
+    // Dedicated governorate manager first (WA-023 for Alexandria), so
+    // the notification does not go to the general manager (WA-020)
+    // just because he is listed first and covers all governorates.
+    const manager = resolveGovernorateManager(managers, input.governorate);
     const notificationRow = buildIntakeNotificationRow({
       candidateId,
       candidateName: input.fullName,

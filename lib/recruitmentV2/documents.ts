@@ -284,6 +284,35 @@ export async function uploadDocumentPhoto(
 }
 
 /**
+ * Fix 4 (walkthrough 2026-12-01) — false upload success: the first
+ * social-media upload reported «تم رفع المستند.» but the sheet row never
+ * landed, so the client claimed success for a doc that did not exist.
+ * After appendDoc the route MUST re-read and confirm the new docId is
+ * present before returning success.
+ */
+export function isDocPersisted(docs: readonly CandidateDoc[], docId: string): boolean {
+  const id = String(docId ?? '').trim();
+  if (!id) return false;
+  return docs.some((d) => String(d?.docId ?? '').trim() === id);
+}
+
+/**
+ * Re-read the candidate's docs and confirm `docId` persisted. Returns the
+ * fresh list too, so the caller (documents POST) can return it as
+ * data.docs without a second read (Fix 9). The store is structural —
+ * no import of the Sheets store, so no import cycle (store.ts imports
+ * this module).
+ */
+export async function confirmDocPersisted(
+  store: { listDocs(candidateId: string): Promise<CandidateDoc[]> },
+  candidateId: string,
+  docId: string
+): Promise<{ persisted: boolean; docs: CandidateDoc[] }> {
+  const docs = await store.listDocs(candidateId);
+  return { persisted: isDocPersisted(docs, docId), docs };
+}
+
+/**
  * Build a PapersChecklist from the candidate's stored document rows.
  * Receipts come from `receipt` docs (amount + date + photo); the insurance
  * declaration carries the family-contacts count recorded at upload time
