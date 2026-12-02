@@ -55,7 +55,7 @@ function fullChecklist(): PapersChecklist {
 }
 
 describe('missingPapers', () => {
-  it('empty checklist misses everything (motorcycle default: 10 items)', () => {
+  it('empty checklist misses everything (motorcycle default: 8 items — the two aliased pairs count once)', () => {
     const missing = missingPapers(emptyPapersChecklist());
     assert.deepEqual(missing, [
       'id_card_front',
@@ -63,11 +63,9 @@ describe('missingPapers', () => {
       'license_front',
       'license_back',
       'uniform_selfie',
-      'white_background_photo',
       'insurance_declaration',
       'receipt',
       'nda_pledge',
-      'social_media_papers',
     ]);
     assert.equal(papersComplete(emptyPapersChecklist()), false);
     assert.equal(papersStatus(emptyPapersChecklist()), 'incomplete');
@@ -87,16 +85,54 @@ describe('missingPapers', () => {
     c.idCardFront = { driveFileId: '   ' };
     assert.deepEqual(missingPapers(c), ['id_card_front']);
   });
-  it('social media papers are required for every rider', () => {
-    const c = fullChecklist();
-    c.socialMediaPapers = null;
-    assert.deepEqual(missingPapers(c), ['social_media_papers']);
-    assert.deepEqual(missingPapers(c, 'عجلة'), ['social_media_papers']);
-  });
   it('an ID back side is required even when the front is present', () => {
     const c = fullChecklist();
     c.idCardBack = null;
     assert.deepEqual(missingPapers(c), ['id_card_back']);
+  });
+});
+
+describe('missingPapers — aliased documents (2026-12-02)', () => {
+  it('NDA pledge and social-media papers are the SAME document — either one satisfies both', () => {
+    // Only the pledge uploaded (social filed under nothing).
+    const pledgeOnly = fullChecklist();
+    pledgeOnly.socialMediaPapers = null;
+    assert.deepEqual(missingPapers(pledgeOnly), []);
+    // Only the social-media papers uploaded (pledge filed under nothing).
+    const socialOnly = fullChecklist();
+    socialOnly.ndaPledge = null;
+    assert.deepEqual(missingPapers(socialOnly), []);
+    // Neither uploaded: the item is listed ONCE, as 'nda_pledge'.
+    const neither = fullChecklist();
+    neither.ndaPledge = null;
+    neither.socialMediaPapers = null;
+    assert.deepEqual(missingPapers(neither), ['nda_pledge']);
+    assert.deepEqual(missingPaperLabels(neither), ['تعهد عدم النشر بعلامة طلبات / اليونيفورم']);
+  });
+  it('selfie and white-background photo are interchangeable — either one satisfies both', () => {
+    // Only a selfie uploaded.
+    const selfieOnly = fullChecklist();
+    selfieOnly.whiteBackgroundPhoto = null;
+    assert.deepEqual(missingPapers(selfieOnly), []);
+    // Only a white-background photo uploaded.
+    const whiteOnly = fullChecklist();
+    whiteOnly.uniformSelfie = null;
+    assert.deepEqual(missingPapers(whiteOnly), []);
+    // Neither uploaded: the photo is listed ONCE, as 'uniform_selfie'.
+    const neither = fullChecklist();
+    neither.uniformSelfie = null;
+    neither.whiteBackgroundPhoto = null;
+    assert.deepEqual(missingPapers(neither), ['uniform_selfie']);
+    assert.deepEqual(missingPaperLabels(neither), ['صورة باليونيفورم (سيلفي)']);
+  });
+  it('the aliases hold for bicycle riders too', () => {
+    const c = fullChecklist();
+    c.licenseFront = null;
+    c.licenseBack = null;
+    c.socialMediaPapers = null;
+    c.whiteBackgroundPhoto = null;
+    assert.deepEqual(missingPapers(c, 'عجلة'), []);
+    assert.equal(papersComplete(c, 'عجلة'), true);
   });
 });
 
@@ -125,16 +161,14 @@ describe('missingPapers — vehicle branching (P1-6)', () => {
     assert.deepEqual(missingPapers(c, ''), ['license_front', 'license_back']);
     assert.deepEqual(missingPapers(c, undefined), ['license_front', 'license_back']);
   });
-  it('a bicycle rider with an empty checklist misses 8 items (no license)', () => {
+  it('a bicycle rider with an empty checklist misses 6 items (no license; aliased pairs count once)', () => {
     assert.deepEqual(missingPapers(emptyPapersChecklist(), 'عجلة'), [
       'id_card_front',
       'id_card_back',
       'uniform_selfie',
-      'white_background_photo',
       'insurance_declaration',
       'receipt',
       'nda_pledge',
-      'social_media_papers',
     ]);
   });
 });
@@ -164,7 +198,7 @@ describe('isLicenseRequired — vehicle plan (B1)', () => {
 });
 
 describe('missingPapers — vehicle plan (B1)', () => {
-  it('rent/installments riders miss 8 items (no license), like bicycle riders', () => {
+  it('rent/installments riders miss 6 items (no license; aliased pairs count once), like bicycle riders', () => {
     const noLicense = fullChecklist();
     noLicense.licenseFront = null;
     noLicense.licenseBack = null;
@@ -179,11 +213,9 @@ describe('missingPapers — vehicle plan (B1)', () => {
         'id_card_front',
         'id_card_back',
         'uniform_selfie',
-        'white_background_photo',
         'insurance_declaration',
         'receipt',
         'nda_pledge',
-        'social_media_papers',
       ]
     );
   });
@@ -238,14 +270,14 @@ describe('canRegisterLecture', () => {
   it('blocks registration when papers are incomplete', () => {
     const res = canRegisterLecture(emptyPapersChecklist());
     assert.equal(res.allowed, false);
-    assert.equal(res.missing.length, 10);
+    assert.equal(res.missing.length, 8);
     assert.equal(res.exceptionApplied, false);
   });
   it('a valid Mohamed exception permits this one registration (papers stay incomplete)', () => {
     const res = canRegisterLecture(emptyPapersChecklist(), exc(), MOHAMED);
     assert.equal(res.allowed, true);
     assert.equal(res.exceptionApplied, true);
-    assert.equal(res.missing.length, 10);
+    assert.equal(res.missing.length, 8);
   });
   it('exception from someone else or without a reason does not permit it', () => {
     assert.equal(

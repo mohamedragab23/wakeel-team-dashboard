@@ -4,8 +4,15 @@
 import { appendAuditLog } from '@/lib/auditLog';
 import { isRecruitmentV2Enabled } from '@/lib/srs014Flags';
 import { normalizeRiderCodeForPerformance } from '@/lib/riderCodeUtils';
+import { lectureDateError } from '@/lib/recruitmentV2/activation';
+import { FAMILY_CONTACTS_MIN } from '@/lib/recruitmentV2/config';
 import { buildChecklistFromDocs } from '@/lib/recruitmentV2/documents';
-import { missingPapers, papersComplete, PAPER_TYPE_LABELS_AR } from '@/lib/recruitmentV2/papers';
+import {
+  missingPapers,
+  papersComplete,
+  PAPER_TYPE_LABELS_AR,
+  type PapersChecklist,
+} from '@/lib/recruitmentV2/papers';
 import { getRecruitmentV2Store, CANDIDATE_V2_COLS, type RecruitmentV2Store } from '@/lib/recruitmentV2/store';
 import {
   findActivatedRiderCode,
@@ -30,6 +37,125 @@ export type RecruitmentV2ActivationDeps = {
   importClient?: TalabatSheetsClient;
 };
 
+/**
+ * The admin-approved contacts exception (contactsExceptionApproved)
+ * waives the papers gate ONLY for the family-contacts shortfall: the
+ * insurance declaration itself must be on file and the sole missing
+ * item must be its family-contacts count (< 2). It never waives any
+ * other missing paper — the exception is about contacts (the
+ * assertMinContacts design freeze: the admin exception waives the
+ * 2-contact minimum), not a blanket papers waiver.
+ */
+function contactsExceptionCoversMissing(
+  checklist: PapersChecklist,
+  vehicleType?: unknown,
+  vehiclePlan?: unknown
+): boolean {
+  const insurance = checklist.insuranceDeclaration;
+  if (!insurance || !String(insurance.driveFileId ?? '').trim()) return false;
+  if (Number(insurance.familyContactsCount ?? 0) >= FAMILY_CONTACTS_MIN) return false;
+  const missing = missingPapers(checklist, vehicleType, vehiclePlan);
+  return missing.length === 1 && missing[0] === 'insurance_declaration';
+}
+
+/**
+ * Lecture gate for the legacy PUT (2026-12-02 — same hole class as
+ * P0-2): scheduling a lecture or marking attendance through the legacy
+ * candidates table must obey the same rules as the V2 lectures route
+ * (registerLecture / confirmLectureAttendance in
+ * lib/recruitmentV2/lectures.ts):
+ *   (a) marking attendance 'حضر' requires papers complete,
+ *   (b) a newly scheduled lecture date — planned or attendance — on a
+ *       Friday is refused,
+ *   (c) setting a planned lecture date requires papers complete.
+ * Friday is checked before papers (same order as registerLecture).
+ * The legacy PUT has no per-registration Mohamed-exception channel —
+ * the only candidate-level exception is the admin-approved contacts
+ * exception, which waives the gate only for the contacts shortfall
+ * (see contactsExceptionCoversMissing). Any other missing paper fails
+ * closed with a pointer to the V2 lectures page, where Mohamed can
+ * grant a per-registration exception.
+ * Re-saves that do not change a lecture field are not gated, so legacy
+ * rows scheduled before V2 do not start failing on unrelated edits.
+ */
+export async function validateLegacyLectureGate(
+  candidateId: string,
+  existing: Candidate,
+  patch: Partial<Candidate>,
+  deps: RecruitmentV2ActivationDeps = {}
+): Promise<string | null> {
+  const becomingAttended =
+    patch.lectureAttendance === 'حضر' && existing.lectureAttendance !== 'حضر';
+
+  const plannedRaw =
+    patch.lecturePlannedDate !== undefined
+      ? String(patch.lecturePlannedDate ?? '').trim()
+      : null;
+  const plannedChanged =
+    plannedRaw !== null &&
+    plannedRaw !== '' &&
+    plannedRaw !== String(existing.lecturePlannedDate ?? '').trim();
+
+  const dateRaw =
+    patch.lectureDate !== undefined ? String(patch.lectureDate ?? '').trim() : null;
+  const dateChanged =
+    dateRaw !== null &&
+    dateRaw !== '' &&
+    dateRaw !== String(existing.lectureDate ?? '').trim();
+
+  const needsPapersGate = becomingAttended || plannedChanged;
+  const needsFridayCheck = becomingAttended || plannedChanged || dateChanged;
+  if (!needsPapersGate && !needsFridayCheck) return null;
+
+  // (b) Friday block — any newly scheduled lecture date, plus the
+  // resulting lecture date when attendance is confirmed (mirrors
+  // confirmLectureAttendance, which refuses attendance on a Friday
+  // date even when the date itself was set earlier).
+  const datesToCheck: string[] = [];
+  if (plannedChanged && plannedRaw) datesToCheck.push(plannedRaw);
+  if (dateChanged && dateRaw) datesToCheck.push(dateRaw);
+  if (becomingAttended) {
+    const resultingLectureDate = String(
+      patch.lectureDate ?? existing.lectureDate ?? ''
+    ).trim();
+    if (resultingLectureDate) datesToCheck.push(resultingLectureDate);
+  }
+  for (const d of datesToCheck) {
+    const dateErr = lectureDateError(d);
+    if (dateErr) return dateErr;
+  }
+
+  if (!needsPapersGate) return null;
+
+  // (a) + (c) Papers gate — the same checklist the V2 lectures route
+  // registers against (buildChecklistFromDocs, docs-based; the V2
+  // register POST uses the same plain form, no live-contacts override).
+  const store = deps.store ?? getRecruitmentV2Store();
+  const docs = await store.listDocs(candidateId);
+  const checklist = buildChecklistFromDocs(docs);
+  const candidateRows = await store.listCandidateRows();
+  const candidateRow = candidateRows.find(
+    (r) => String(r[0] ?? '').trim() === candidateId
+  );
+  const vehiclePlan = String(candidateRow?.[CANDIDATE_V2_COLS.vehiclePlan] ?? '');
+  if (papersComplete(checklist, existing.vehicleType, vehiclePlan)) return null;
+  const exceptionApproved =
+    patch.contactsExceptionApproved ?? existing.contactsExceptionApproved;
+  if (
+    exceptionApproved &&
+    contactsExceptionCoversMissing(checklist, existing.vehicleType, vehiclePlan)
+  ) {
+    return null;
+  }
+  const missing = missingPapers(checklist, existing.vehicleType, vehiclePlan)
+    .map((t) => PAPER_TYPE_LABELS_AR[t])
+    .join('، ');
+  return (
+    `الورق غير مكتمل (${missing}) — تسجيل المحاضرة يتم من صفحة المحاضرات (V2) ` +
+    `بعد اكتمال الورق أو استثناء مبرر من محمد`
+  );
+}
+
 /** Validate Phase B rules when V2 flag is ON (activation, lecture, rider code, contacts). */
 export async function validateRecruitmentV2Activation(
   candidateId: string,
@@ -47,6 +173,12 @@ export async function validateRecruitmentV2Activation(
 
   const equipmentErr = validateEquipmentHandoverPatch(existing, patch);
   if (equipmentErr) return equipmentErr;
+
+  // Lecture gate (2026-12-02): the legacy PUT must not schedule a
+  // lecture or mark attendance past the V2 lecture rules (papers gate
+  // + Friday block) — previously only activation was gated (P0-2).
+  const lectureGateErr = await validateLegacyLectureGate(candidateId, existing, patch, deps);
+  if (lectureGateErr) return lectureGateErr;
 
   const nextStatus = patch.activationStatus ?? existing.activationStatus;
   const nextConfirmed = patch.activationConfirmed ?? existing.activationConfirmed;

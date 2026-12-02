@@ -19,6 +19,16 @@ type IntakeRow = {
   createdAt: string;
 };
 
+/**
+ * A phone Sheets mangled into a formula error (`#ERROR!`, `#VALUE!`, …)
+ * is unrecoverable — show a label instead of the raw error text.
+ * New intakes are normalized at write time, so this only covers the
+ * rows broken before the fix.
+ */
+function displayPhone(phone: string): string {
+  return String(phone ?? '').trim().startsWith('#') ? 'رقم غير صالح' : phone;
+}
+
 export default function ManagerContactsPage() {
   const [rows, setRows] = useState<IntakeRow[]>([]);
   const [governorate, setGovernorate] = useState<string | null>(null);
@@ -97,7 +107,7 @@ export default function ManagerContactsPage() {
             <li key={row.candidateId} className="rounded-xl border border-[rgba(255,255,255,0.10)] p-4 space-y-3">
               <div className="flex flex-wrap justify-between gap-2">
                 <span className="font-bold">{row.fullName}</span>
-                <span className="opacity-70" dir="ltr">{row.phone}</span>
+                <span className="opacity-70" dir="ltr">{displayPhone(row.phone)}</span>
               </div>
               <div className="text-sm opacity-70">
                 {row.governorate}
