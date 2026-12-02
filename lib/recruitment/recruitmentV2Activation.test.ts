@@ -246,3 +246,216 @@ describe('P0-2 — legacy PUT activation: papers gate + import-tab code match', 
     });
   });
 });
+
+describe('Legacy PUT lecture gate — papers + Friday (2026-12-02)', () => {
+  const FRIDAY = '2026-12-04';
+  const SUNDAY = '2026-12-06';
+
+  /** Candidate who has not attended yet and has no lecture scheduled. */
+  function awaitingLecture(partial: Partial<Candidate> = {}): Candidate {
+    return baseCandidate({
+      activationStatus: 'غير مفعل',
+      activationConfirmed: 'غير مؤكد',
+      lectureAttendance: 'لم يحضر',
+      lectureDate: '',
+      lecturePlannedDate: '',
+      lectureConfirmed: 'غير مؤكد',
+      riderCode: '',
+      contactsExceptionApproved: false,
+      ...partial,
+    });
+  }
+
+  /** completeDocs but the insurance declaration has only 1 family contact. */
+  function docsWithOneContact(): CandidateDoc[] {
+    return completeDocs().map((d) =>
+      d.docType === 'insurance_declaration' ? { ...d, familyContactsCount: 1 } : d
+    );
+  }
+
+  it('allows marking attendance with complete papers on a non-Friday date', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(...completeDocs());
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture(),
+        { lectureAttendance: 'حضر', lectureDate: SUNDAY },
+        { store }
+      );
+      assert.equal(err, null);
+    });
+  });
+
+  it('refuses marking attendance when papers are incomplete', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(doc('d1', 'id_card'));
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture(),
+        { lectureAttendance: 'حضر', lectureDate: SUNDAY },
+        { store }
+      );
+      assert.match(String(err), /الورق غير مكتمل/);
+      assert.match(String(err), /صفحة المحاضرات/);
+    });
+  });
+
+  it('refuses marking attendance on a Friday lecture date', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(...completeDocs());
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture(),
+        { lectureAttendance: 'حضر', lectureDate: FRIDAY },
+        { store }
+      );
+      assert.match(String(err), /لا توجد محاضرات يوم الجمعة/);
+    });
+  });
+
+  it('allows marking attendance when the only gap is the contacts count and the admin exception is approved', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(...docsWithOneContact());
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture({ contactsExceptionApproved: true }),
+        { lectureAttendance: 'حضر', lectureDate: SUNDAY },
+        { store }
+      );
+      assert.equal(err, null);
+    });
+  });
+
+  it('does not let the contacts exception waive other missing papers', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(doc('d1', 'id_card'));
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture({ contactsExceptionApproved: true }),
+        { lectureAttendance: 'حضر', lectureDate: SUNDAY },
+        { store }
+      );
+      assert.match(String(err), /الورق غير مكتمل/);
+    });
+  });
+
+  it('does not let the contacts exception waive a missing insurance declaration', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(...completeDocs().filter((d) => d.docType !== 'insurance_declaration'));
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture({ contactsExceptionApproved: true }),
+        { lectureAttendance: 'حضر', lectureDate: SUNDAY },
+        { store }
+      );
+      assert.match(String(err), /الورق غير مكتمل/);
+      assert.match(String(err), /التأمين/);
+    });
+  });
+
+  it('refuses a planned lecture on Friday even with complete papers', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(...completeDocs());
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture(),
+        { lecturePlannedDate: FRIDAY },
+        { store }
+      );
+      assert.match(String(err), /لا توجد محاضرات يوم الجمعة/);
+    });
+  });
+
+  it('allows a planned lecture on a non-Friday date with complete papers', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(...completeDocs());
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture(),
+        { lecturePlannedDate: SUNDAY },
+        { store }
+      );
+      assert.equal(err, null);
+    });
+  });
+
+  it('refuses a planned lecture when papers are incomplete', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(doc('d1', 'id_card'));
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture(),
+        { lecturePlannedDate: SUNDAY },
+        { store }
+      );
+      assert.match(String(err), /الورق غير مكتمل/);
+      assert.match(String(err), /صفحة المحاضرات/);
+    });
+  });
+
+  it('checks Friday before papers for a planned lecture', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(doc('d1', 'id_card'));
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture(),
+        { lecturePlannedDate: FRIDAY },
+        { store }
+      );
+      assert.match(String(err), /لا توجد محاضرات يوم الجمعة/);
+      assert.doesNotMatch(String(err), /الورق غير مكتمل/);
+    });
+  });
+
+  it('refuses moving the attendance date itself to a Friday', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      store.docs.push(...completeDocs());
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        activatable(),
+        { lectureDate: FRIDAY },
+        { store }
+      );
+      assert.match(String(err), /لا توجد محاضرات يوم الجمعة/);
+    });
+  });
+
+  it('does not gate a re-save that changes no lecture field', async () => {
+    await withRecruitmentV2Flag(true, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      // No docs at all — the gate must not run for a no-op re-save.
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture({ lecturePlannedDate: SUNDAY }),
+        { lecturePlannedDate: SUNDAY },
+        { store }
+      );
+      assert.equal(err, null);
+      assert.equal(store.docs.length, 0);
+    });
+  });
+
+  it('is a no-op when the V2 flag is OFF', async () => {
+    await withRecruitmentV2Flag(false, async () => {
+      const store = new InMemoryRecruitmentV2Store();
+      const err = await validateRecruitmentV2Activation(
+        'cand_test',
+        awaitingLecture(),
+        { lecturePlannedDate: FRIDAY },
+        { store }
+      );
+      assert.equal(err, null);
+    });
+  });
+});
