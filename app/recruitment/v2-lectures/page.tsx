@@ -8,6 +8,16 @@ import {
   phoneMatchesQuery,
 } from '@/lib/recruitmentV2/searchNormalize';
 
+type ReactivationLink = {
+  reactivationId: string;
+  riderCode: string;
+  lectureDateIso: string;
+  lectureAttendance: string;
+  lectureAbsenceReason: string;
+  activationDateIso: string;
+  activationConfirmed: boolean;
+};
+
 type IntakeRow = {
   candidateId: string;
   fullName: string;
@@ -22,7 +32,25 @@ type IntakeRow = {
   activationStatus: string;
   activationNotActivatedReason: string;
   riderCode: string;
+  /** 'نعم' when the rider worked at Talabat before (col 23). */
+  workedBefore: string;
+  /** Linked reactivation record (by code, else by phone) — null when
+      no reactivation has been confirmed yet. */
+  reactivation: ReactivationLink | null;
 };
+
+function addOneDay(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** True for a reactivated rider — his lecture goes through the
+    reactivation flow (no papers gate), never the generic gated route. */
+function isReactivationRow(r: IntakeRow): boolean {
+  return String(r.workedBefore ?? '').trim() === 'نعم';
+}
 
 /**
  * Phase 3 — lecture + activation workstation (manager / admin).
@@ -30,6 +58,17 @@ type IntakeRow = {
  * enforces the gate; a Mohamed exception field appears only for Mohamed
  * himself), confirm attendance manually, then activate (lecture + 1 day;
  * the RiderCode is read from the import tab, never typed in).
+ *
+ * 2026-12-02 — reactivation routing: a candidate who worked at Talabat
+ * before (workedBefore = 'نعم') NEVER goes through the generic
+ * papers-gated route. His lecture is registered / attended / activated
+ * on his reactivation record via /api/recruitment-v2/reactivation (no
+ * papers gate — papers were completed at first hiring; activation =
+ * lecture + 1, verified against the reactivation import tab). When no
+ * reactivation record is linked yet, the page first offers the
+ * "confirm reactivation" action (import-tab check) instead of lecture
+ * buttons. The generic routes refuse workedBefore candidates
+ * server-side too, so the routing cannot be bypassed by a direct call.
  */
 export default function LecturesPage() {
   const [rows, setRows] = useState<IntakeRow[]>([]);
@@ -120,66 +159,149 @@ export default function LecturesPage() {
     }
   }
 
+  // 2026-12-02 — reactivation routing: lecture actions for a
+  // workedBefore candidate go to the reactivation API (no papers
+  // gate), using the linked reactivation record. The generic route
+  // refuses these candidates server-side, so this branch is the only
+  // path for them.
+  function reactivationLectureAction(
+    row: IntakeRow,
+    action: 'register-lecture' | 'attend' | 'confirm-activation',
+    extra: Record<string, unknown>,
+    successMsg: string
+  ) {
+    const rec = row.reactivation;
+    if (!rec) {
+      setError('أكّد إعادة التفعيل من تاب طلبات أولاً قبل تسجيل المحاضرة');
+      return;
+    }
+    void callApi(
+      '/api/recruitment-v2/reactivation',
+      { action, reactivationId: rec.reactivationId, ...extra },
+      row.candidateId,
+      successMsg
+    );
+  }
+
+  // Confirm a workedBefore candidate as a reactivation against the
+  // Talabat import tab («إعادة_التفعيل_طلبات», only 'Approved &
+  // Created') — this creates the reactivation record the lecture is
+  // then registered on. Idempotent: an already-recorded rider returns
+  // his existing record.
+  function confirmReactivation(row: IntakeRow) {
+    void callApi(
+      '/api/recruitment-v2/reactivation',
+      {
+        action: 'confirm',
+        name: row.fullName,
+        phone: row.phone,
+        riderCode: row.riderCode || undefined,
+        governorate: row.governorate,
+      },
+      row.candidateId,
+      'تم تأكيد إعادة التفعيل — سجّل له المحاضرة دلوقتي (من غير بوابة ورق).'
+    );
+  }
+
   // P2-10 — the date field stays available after a lecture is recorded:
   // picking a new date re-registers (reschedules) the lecture. The API
   // re-checks the Friday block + papers gate and clears the old
   // attendance record. `fallbackDate` is the currently registered date,
   // so saving without picking a new date keeps it.
-  function registerLecture(candidateId: string, fallbackDate?: string) {
-    const lectureDateIso = String(dates[candidateId] ?? '').trim() || String(fallbackDate ?? '').trim();
+  //
+  // 2026-12-02 — for a reactivation the same date field re-registers
+  // the lecture on the reactivation record (no papers gate; the
+  // reactivation API resets attendance on a new lecture).
+  function registerLecture(row: IntakeRow, fallbackDate?: string) {
+    const lectureDateIso =
+      String(dates[row.candidateId] ?? '').trim() || String(fallbackDate ?? '').trim();
     if (!lectureDateIso) {
       setError('اختر تاريخ المحاضرة أولاً');
+      return;
+    }
+    if (isReactivationRow(row)) {
+      reactivationLectureAction(
+        row,
+        'register-lecture',
+        { lectureDateIso },
+        fallbackDate ? 'تمت إعادة جدولة محاضرة إعادة التفعيل.' : 'تم تسجيل محاضرة إعادة التفعيل.'
+      );
       return;
     }
     void callApi(
       '/api/recruitment-v2/lectures',
       {
         action: 'register',
-        candidateId,
+        candidateId: row.candidateId,
         lectureDateIso,
-        exceptionReason: String(exceptions[candidateId] ?? '').trim() || undefined,
+        exceptionReason: String(exceptions[row.candidateId] ?? '').trim() || undefined,
       },
-      candidateId,
+      row.candidateId,
       fallbackDate ? 'تمت إعادة جدولة المحاضرة.' : 'تم تسجيل المحاضرة.'
     );
   }
 
-  function attend(candidateId: string, attended: boolean) {
-    const absenceReason = String(reasons[candidateId] ?? '').trim();
+  function attend(row: IntakeRow, attended: boolean) {
+    const absenceReason = String(reasons[row.candidateId] ?? '').trim();
     if (!attended && !absenceReason) {
       setError('سبب الغياب مطلوب عند تسجيل عدم الحضور');
       return;
     }
+    if (isReactivationRow(row)) {
+      reactivationLectureAction(
+        row,
+        'attend',
+        {
+          lectureDateIso: row.reactivation?.lectureDateIso ?? '',
+          attended,
+          absenceReason: absenceReason || undefined,
+        },
+        attended ? 'تم تأكيد حضور محاضرة إعادة التفعيل.' : 'تم تسجيل الغياب.'
+      );
+      return;
+    }
     void callApi(
       '/api/recruitment-v2/lectures',
-      { action: 'attend', candidateId, attended, absenceReason: absenceReason || undefined },
-      candidateId,
+      { action: 'attend', candidateId: row.candidateId, attended, absenceReason: absenceReason || undefined },
+      row.candidateId,
       attended ? 'تم تأكيد حضور المحاضرة.' : 'تم تسجيل الغياب.'
     );
   }
 
   // P2-11 — after an absence, record that the rider will not attend at
   // all, with a reason. The API stores lectureAttendance =
-  // 'لن يحضر أبداً' + lectureAbsenceReason.
-  function markWillNotAttend(candidateId: string) {
-    const absenceReason = String(reasons[candidateId] ?? '').trim();
+  // 'لن يحضر أبداً' + lectureAbsenceReason. New riders only — the
+  // reactivation flow has no "won't attend" action (an absence is
+  // followed by registering a new lecture).
+  function markWillNotAttend(row: IntakeRow) {
+    const absenceReason = String(reasons[row.candidateId] ?? '').trim();
     if (!absenceReason) {
       setError('سبب عدم الحضور نهائياً مطلوب عند تسجيل "لن يحضر أبداً"');
       return;
     }
     void callApi(
       '/api/recruitment-v2/lectures',
-      { action: 'will_not_attend', candidateId, absenceReason },
-      candidateId,
+      { action: 'will_not_attend', candidateId: row.candidateId, absenceReason },
+      row.candidateId,
       'تم تسجيل "لن يحضر أبداً" مع السبب.'
     );
   }
 
-  function activate(candidateId: string) {
+  function activate(row: IntakeRow) {
+    if (isReactivationRow(row)) {
+      const lectureDateIso = row.reactivation?.lectureDateIso ?? '';
+      reactivationLectureAction(
+        row,
+        'confirm-activation',
+        { activationDateIso: addOneDay(lectureDateIso) },
+        'تم تأكيد تفعيل إعادة التفعيل — الطيار ظهر في قائمة الاستلام.'
+      );
+      return;
+    }
     void callApi(
       '/api/recruitment-v2/activation',
-      { candidateId },
-      candidateId,
+      { candidateId: row.candidateId },
+      row.candidateId,
       'تم التفعيل — الكود اتقرأ من تاب الاستيراد.'
     );
   }
@@ -193,6 +315,9 @@ export default function LecturesPage() {
         تاب الاستيراد، مش بيتكتب يدوياً). بعد تسجيل المحاضرة تقدر تعيد
         جدولتها بتاريخ جديد (نفس قواعد الجمعة والورق)، ولو غاب تقدر تسجّل
         إنه «لن يحضر أبداً» مع السبب.
+        الطيار اللي اشتغل قبل كده (إعادة تفعيل) محاضرته بتتسجل من مسار
+        إعادة التفعيل من غير بوابة ورق — لو لسه مش متأكد كإعادة تفعيل،
+        أكّده من تاب طلبات الأول من نفس الصفحة.
         {governorate ? ` — المحافظة: ${governorate}` : ''}
       </p>
       {loading && <p>جارٍ التحميل…</p>}
@@ -235,12 +360,30 @@ export default function LecturesPage() {
       )}
       <div className="space-y-4">
         {filtered.map((r) => {
-          const activated = r.activationStatus === 'مفعل - تم القبول';
-          const attended = r.lectureAttendance === 'حضر';
-          const lectureRegistered = !!r.lectureDate;
-          const willNotAttend = r.lectureAttendance === 'لن يحضر أبداً';
+          const reactivation = isReactivationRow(r);
+          const rec = r.reactivation;
+          // Effective lecture state: from the reactivation record for
+          // reactivated riders (attendance value 'حاضر'), from the
+          // candidate row for new riders ('حضر').
+          const lectureDate = reactivation ? (rec?.lectureDateIso ?? '') : r.lectureDate;
+          const lectureAttendance = reactivation
+            ? (rec?.lectureAttendance ?? '')
+            : r.lectureAttendance;
+          const lectureAbsenceReason = reactivation
+            ? (rec?.lectureAbsenceReason ?? '')
+            : r.lectureAbsenceReason;
+          const activated = reactivation
+            ? !!rec?.activationConfirmed
+            : r.activationStatus === 'مفعل - تم القبول';
+          const attended = lectureAttendance === 'حضر' || lectureAttendance === 'حاضر';
+          const lectureRegistered = !!lectureDate;
+          const willNotAttend = lectureAttendance === 'لن يحضر أبداً';
           const isAbsent =
-            r.lectureAttendance === 'غائب' || r.lectureAttendance === 'لم يحضر';
+            lectureAttendance === 'غائب' || lectureAttendance === 'لم يحضر';
+          // No linked reactivation record yet — the lecture buttons
+          // stay hidden until the rider is confirmed against the
+          // Talabat reactivation tab.
+          const needsReactivationConfirm = reactivation && !rec;
           const busy = savingId === r.candidateId;
           return (
             <div
@@ -249,22 +392,35 @@ export default function LecturesPage() {
             >
               <div className="flex flex-wrap items-center gap-3 justify-between">
                 <div>
-                  <div className="font-semibold">{r.fullName}</div>
+                  <div className="font-semibold">
+                    {r.fullName}
+                    {reactivation && (
+                      <span className="mr-2 text-xs font-normal rounded-full border border-cyan-400/40 text-cyan-200 px-2 py-0.5">
+                        إعادة تفعيل — اشتغل قبل كده
+                      </span>
+                    )}
+                  </div>
                   <div className="text-sm text-[rgba(234,240,255,0.7)]">
-                    {r.phone} — {r.governorate} — الورق:{' '}
-                    {r.papersStatus === 'complete' ? 'مكتمل' : 'غير مكتمل'}
+                    {r.phone} — {r.governorate} —{' '}
+                    {reactivation
+                      ? 'الورق: مش مطلوب تاني (اتقدم أول مرة)'
+                      : `الورق: ${r.papersStatus === 'complete' ? 'مكتمل' : 'غير مكتمل'}`}
                   </div>
                   <div className="text-sm mt-1">
                     المحاضرة:{' '}
                     {lectureRegistered
-                      ? `${r.lectureDate} — ${r.lectureAttendance || 'لم يُؤكَّد الحضور'}`
+                      ? `${lectureDate} — ${lectureAttendance || 'لم يُؤكَّد الحضور'}`
                       : 'لم تُسجَّل بعد'}
-                    {r.lectureAbsenceReason && !attended
-                      ? ` — سبب الغياب: ${r.lectureAbsenceReason}`
+                    {lectureAbsenceReason && !attended
+                      ? ` — سبب الغياب: ${lectureAbsenceReason}`
                       : ''}
                     {' — '}
                     التفعيل:{' '}
-                    {activated ? `مفعَّل (كود ${r.riderCode})` : 'غير مفعَّل'}
+                    {activated
+                      ? reactivation
+                        ? `مفعَّل يوم ${rec?.activationDateIso ?? ''} (كود ${rec?.riderCode ?? r.riderCode})`
+                        : `مفعَّل (كود ${r.riderCode})`
+                      : 'غير مفعَّل'}
                     {!activated && r.activationNotActivatedReason
                       ? ` — سبب عدم التفعيل: ${r.activationNotActivatedReason}`
                       : ''}
@@ -272,29 +428,45 @@ export default function LecturesPage() {
                   {willNotAttend && (
                     <div className="text-sm mt-1 text-rose-300">
                       لن يحضر المحاضرة أبداً
-                      {r.lectureAbsenceReason ? ` — ${r.lectureAbsenceReason}` : ''}
+                      {lectureAbsenceReason ? ` — ${lectureAbsenceReason}` : ''}
+                    </div>
+                  )}
+                  {needsReactivationConfirm && (
+                    <div className="text-sm mt-1 text-amber-300">
+                      الطيار ده اشتغل قبل كده ولسه مش متأكد كإعادة تفعيل —
+                      أكّده من تاب إعادة التفعيل في طلبات الأول، وبعدها
+                      سجّل له المحاضرة من غير بوابة ورق.
                     </div>
                   )}
                 </div>
               </div>
               <div className="flex flex-wrap items-end gap-2 mt-3">
+                {needsReactivationConfirm && (
+                  <button
+                    onClick={() => confirmReactivation(r)}
+                    disabled={busy}
+                    className="px-4 py-2 rounded-lg bg-gradient-to-l from-[color:var(--v2-accent-cyan)] to-[color:var(--v2-accent-purple)] text-black text-sm font-semibold disabled:opacity-50"
+                  >
+                    {busy ? 'جارٍ التأكيد…' : 'تأكيد إعادة التفعيل من تاب طلبات'}
+                  </button>
+                )}
                 {/* P2-10 — the date field stays available after registration
                     so the manager can reschedule; hidden only once the
                     rider attended (activation is next) or is activated. */}
-                {!attended && !activated && (
+                {!needsReactivationConfirm && !attended && !activated && (
                   <>
                     <label className="text-sm">
                       {lectureRegistered ? 'تاريخ المحاضرة الجديد (إعادة جدولة)' : 'تاريخ المحاضرة'}
                       <input
                         type="date"
-                        value={dates[r.candidateId] ?? r.lectureDate ?? ''}
+                        value={dates[r.candidateId] ?? lectureDate ?? ''}
                         onChange={(e) =>
                           setDates((p) => ({ ...p, [r.candidateId]: e.target.value }))
                         }
                         className="block mt-1 rounded-lg border border-[rgba(255,255,255,0.15)] bg-transparent px-3 py-2 text-sm"
                       />
                     </label>
-                    {isMohamed && (
+                    {isMohamed && !reactivation && (
                       <label className="text-sm">
                         استثناء محمد من اكتمال الورق (سبب)
                         <input
@@ -309,7 +481,7 @@ export default function LecturesPage() {
                       </label>
                     )}
                     <button
-                      onClick={() => registerLecture(r.candidateId, lectureRegistered ? r.lectureDate : undefined)}
+                      onClick={() => registerLecture(r, lectureRegistered ? lectureDate : undefined)}
                       disabled={busy}
                       className="px-4 py-2 rounded-lg bg-gradient-to-l from-[color:var(--v2-accent-cyan)] to-[color:var(--v2-accent-purple)] text-black text-sm font-semibold disabled:opacity-50"
                     >
@@ -317,10 +489,10 @@ export default function LecturesPage() {
                     </button>
                   </>
                 )}
-                {lectureRegistered && !attended && !willNotAttend && (
+                {!needsReactivationConfirm && lectureRegistered && !attended && !willNotAttend && (
                   <>
                     <button
-                      onClick={() => attend(r.candidateId, true)}
+                      onClick={() => attend(r, true)}
                       disabled={busy}
                       className="px-4 py-2 rounded-lg bg-emerald-500 text-white text-sm font-semibold disabled:opacity-50"
                     >
@@ -336,17 +508,18 @@ export default function LecturesPage() {
                       className="rounded-lg border border-[rgba(255,255,255,0.15)] bg-transparent px-3 py-2 text-sm w-64"
                     />
                     <button
-                      onClick={() => attend(r.candidateId, false)}
+                      onClick={() => attend(r, false)}
                       disabled={busy}
                       className="px-4 py-2 rounded-lg bg-red-500 text-white text-sm font-semibold disabled:opacity-50"
                     >
                       {busy ? 'جارٍ الحفظ…' : 'غائب'}
                     </button>
                     {/* P2-11 — only after an absence is recorded: the rider
-                        will not attend at all, with a reason. */}
-                    {isAbsent && (
+                        will not attend at all, with a reason. New riders
+                        only — the reactivation flow has no such action. */}
+                    {isAbsent && !reactivation && (
                       <button
-                        onClick={() => markWillNotAttend(r.candidateId)}
+                        onClick={() => markWillNotAttend(r)}
                         disabled={busy}
                         className="px-4 py-2 rounded-lg bg-rose-700 text-white text-sm font-semibold disabled:opacity-50"
                       >
@@ -355,9 +528,9 @@ export default function LecturesPage() {
                     )}
                   </>
                 )}
-                {attended && !activated && (
+                {!needsReactivationConfirm && attended && !activated && (
                   <button
-                    onClick={() => activate(r.candidateId)}
+                    onClick={() => activate(r)}
                     disabled={busy}
                     className="px-4 py-2 rounded-lg bg-gradient-to-l from-[color:var(--v2-accent-cyan)] to-[color:var(--v2-accent-purple)] text-black text-sm font-semibold disabled:opacity-50"
                   >
@@ -366,7 +539,7 @@ export default function LecturesPage() {
                 )}
                 {activated && (
                   <span className="text-sm text-emerald-300">
-                    مفعَّل — الكود {r.riderCode} — جاهز للاستلام والتوزيع.
+                    مفعَّل — الكود {reactivation ? (rec?.riderCode ?? r.riderCode) : r.riderCode} — جاهز للاستلام والتوزيع.
                   </span>
                 )}
               </div>

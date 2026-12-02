@@ -9,6 +9,10 @@
  * - register: papers must be complete before the lecture except with a
  *   Mohamed exception (Phase 1 papers gate — exception only from Mohamed:
  *   admin whose code is the Mohamed user id). No Friday lecture.
+ *   2026-12-02 — reactivation routing: workedBefore candidates
+ *   (col 23 = 'نعم') are REFUSED here entirely — their lecture goes
+ *   through /api/recruitment-v2/reactivation (no papers gate); the
+ *   lectures page routes them there.
  *   P2-10 — reschedule: calling register again with a new date replaces
  *   the registered lecture (same Friday + papers rules re-checked); the
  *   old attendance / absence record is cleared so the new lecture awaits
@@ -183,6 +187,24 @@ export async function POST(request: NextRequest) {
     }
     const denied = assertInScope(auth.decoded, row);
     if (denied) return denied;
+
+    // 2026-12-02 — reactivation routing: a workedBefore candidate
+    // (col 23 = 'نعم') NEVER goes through the generic papers-gated
+    // lecture flow. His lecture lives on the reactivation record and
+    // is registered via /api/recruitment-v2/reactivation (no papers
+    // gate — papers were completed at first hiring). Refuse here so a
+    // direct API call cannot bypass the lectures page routing.
+    const WORKED_BEFORE_COL = 23;
+    if (String(row[WORKED_BEFORE_COL] ?? '').trim() === 'نعم') {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'هذا الطيار اشتغل قبل كده — محاضرته بتتسجل من مسار إعادة التفعيل (صفحة إعادة التفعيل)، مش من المسار العادي — الورق مش مطلوب تاني.',
+        },
+        { status: 400 }
+      );
+    }
 
     const nowIso = new Date().toISOString();
     const actorCode = String(auth.decoded.code ?? '');
