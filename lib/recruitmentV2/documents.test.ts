@@ -6,8 +6,10 @@ import { describe, it } from 'node:test';
 import {
   buildChecklistFromDocs,
   buildDocumentPhotoFileName,
+  confirmDocPersisted,
   docFromRow,
   docToRow,
+  isDocPersisted,
   normalizePhoneDigits,
   searchCandidatesForDocuments,
   uploadDocumentPhoto,
@@ -322,4 +324,74 @@ describe('searchCandidatesForDocuments (P2-14: name/phone search)', () => {
     assert.equal(searchCandidatesForDocuments(withBlank, 'احمد محمد', all).length, 1);
   });
 });
+});
+
+describe('isDocPersisted / confirmDocPersisted (Fix 4 — false upload success)', () => {
+  /**
+   * Fake docs store. When dropAppends is true, appendDoc resolves
+   * successfully but stores nothing — the silent failure the 2026-12-01
+   * walkthrough proved (first social-media upload said «تم رفع المستند.»
+   * but saved nothing; only the retry persisted).
+   */
+  class FakeDocsStore {
+    docs: CandidateDoc[] = [];
+    constructor(private readonly dropAppends = false) {}
+    async listDocs(candidateId: string): Promise<CandidateDoc[]> {
+      return this.docs.filter((d) => d.candidateId === candidateId);
+    }
+    async appendDoc(d: CandidateDoc): Promise<void> {
+      if (!this.dropAppends) this.docs.push(d);
+    }
+  }
+
+  it('isDocPersisted finds the docId only when it is in the re-read list', () => {
+    const docs = [
+      doc({ docId: 'doc_1' }),
+      doc({ docId: 'doc_2', docType: 'receipt' }),
+    ];
+    assert.equal(isDocPersisted(docs, 'doc_1'), true);
+    assert.equal(isDocPersisted(docs, 'doc_2'), true);
+    assert.equal(isDocPersisted(docs, 'doc_missing'), false);
+    assert.equal(isDocPersisted([], 'doc_1'), false);
+    assert.equal(isDocPersisted(docs, ''), false);
+    assert.equal(isDocPersisted(docs, '  doc_1  '), true);
+  });
+
+  it('confirmDocPersisted returns persisted:true + the fresh docs when the append landed', async () => {
+    const store = new FakeDocsStore(false);
+    const newDoc = doc({ docId: 'doc_new', docType: 'social_media_papers' });
+    await store.appendDoc(newDoc);
+    const confirmation = await confirmDocPersisted(store, 'c_1', newDoc.docId);
+    assert.equal(confirmation.persisted, true);
+    assert.equal(confirmation.docs.length, 1);
+    assert.equal(confirmation.docs[0].docId, 'doc_new');
+  });
+
+  it('REGRESSION (walkthrough 2026-12-01): a store whose appendDoc drops the row makes the confirmation return false', async () => {
+    const store = new FakeDocsStore(true);
+    const newDoc = doc({ docId: 'doc_new', docType: 'social_media_papers' });
+    // appendDoc resolves — no throw — exactly like the silent failure.
+    await store.appendDoc(newDoc);
+    const confirmation = await confirmDocPersisted(store, 'c_1', newDoc.docId);
+    assert.equal(confirmation.persisted, false);
+    assert.deepEqual(confirmation.docs, []);
+  });
+
+  it('the route flow (append → confirm) refuses success when the row did not land, and allows it when it did', async () => {
+    // The documents POST returns 500 exactly when !confirmation.persisted.
+    const dropping = new FakeDocsStore(true);
+    const dropped = doc({ docId: 'doc_dropped', docType: 'social_media_papers' });
+    await dropping.appendDoc(dropped);
+    const failed = await confirmDocPersisted(dropping, 'c_1', dropped.docId);
+    assert.equal(failed.persisted, false);
+    assert.equal(failed.persisted ? 200 : 500, 500);
+
+    const working = new FakeDocsStore(false);
+    const saved = doc({ docId: 'doc_saved', docType: 'social_media_papers' });
+    await working.appendDoc(saved);
+    const ok = await confirmDocPersisted(working, 'c_1', saved.docId);
+    assert.equal(ok.persisted, true);
+    assert.equal(ok.persisted ? 200 : 500, 200);
+    assert.equal(ok.docs.some((d) => d.docId === 'doc_saved'), true);
+  });
 });

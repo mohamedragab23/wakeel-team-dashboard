@@ -36,12 +36,14 @@ import {
   registerLecture,
 } from '@/lib/recruitmentV2/lectures';
 import {
+  missingPaperLabels,
   missingPapers,
   papersComplete,
-  PAPER_TYPE_LABELS_AR,
 } from '@/lib/recruitmentV2/papers';
+import { computePapersStatusForRow } from '@/lib/recruitmentV2/papersStatus';
+import { listByCandidate } from '@/lib/recruitment/contactsStore';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
-import { getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
+import { CANDIDATE_V2_COLS, getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -108,7 +110,21 @@ export async function GET(request: NextRequest) {
     const denied = assertInScope(auth.decoded, row);
     if (denied) return denied;
     const docs = await store.listDocs(candidateId);
-    const checklist = buildChecklistFromDocs(docs);
+    // Fix 6 — live family-contacts count (contacts tab) wins over the
+    // count stored on the insurance doc, but ONLY when > 0 (old rows
+    // keep working); a contacts-tab read failure falls back to the
+    // stored count instead of failing the lookup.
+    let liveFamilyContactsCount: number | undefined;
+    try {
+      const contacts = await listByCandidate(candidateId);
+      if (contacts.length > 0) liveFamilyContactsCount = contacts.length;
+    } catch (e) {
+      console.warn(
+        '[lectures GET] تعذر قراءة جهات اتصال الأهل — استخدام العدد المسجل على الإقرار',
+        e
+      );
+    }
+    const checklist = buildChecklistFromDocs(docs, liveFamilyContactsCount);
     const vehicleType = String(row[VEHICLE_COL] ?? '');
     const vehiclePlan = String(row[VEHICLE_PLAN_COL] ?? '');
     const missing = missingPapers(checklist, vehicleType, vehiclePlan);
@@ -131,7 +147,7 @@ export async function GET(request: NextRequest) {
         activationNotActivatedReason: String(row[50] ?? ''),
         papersComplete: papersComplete(checklist, vehicleType, vehiclePlan),
         missing,
-        missingLabels: missing.map((t) => PAPER_TYPE_LABELS_AR[t]),
+        missingLabels: missingPaperLabels(checklist, vehicleType, vehiclePlan),
       },
     });
   } catch (e) {
@@ -227,6 +243,11 @@ export async function POST(request: NextRequest) {
         cells[29] = 'غير مؤكد';
         cells[49] = '';
       }
+      // Fix 5(b) — papersStatus (col 56) in the SAME write as the
+      // lecture cells, computed from the docs already loaded above
+      // (same checklist the gate just checked — no second read, no
+      // second write).
+      cells[CANDIDATE_V2_COLS.papersStatus] = computePapersStatusForRow(row, docs);
       await store.updateCandidateCells(candidateId, cells);
       await store.appendFunnelEvent(
         buildFunnelEvent({

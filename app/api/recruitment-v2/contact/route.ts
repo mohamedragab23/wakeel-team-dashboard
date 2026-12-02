@@ -1,11 +1,15 @@
 /**
  * Recruitment V2 — manager contact recording API (Phase 2).
  *
- * GET: the recruitment manager's notified intakes — candidates of HIS
+ * GET: the recruitment manager's active candidates — candidates of HIS
  * governorate only (governorate = the Admins sheet `dataZone` on his
  * account, per Mohamed §6.7: one manager per governorate), each with its
  * latest contact event. Admins see all governorates (dataZone filter
- * applies only to the manager role).
+ * applies only to the manager role). This is every active candidate,
+ * whether entered by an advertising girl or by the manager himself at
+ * the office — the pipeline status (col 15) is the discriminator, not
+ * sourceGirl (walkthrough 2026-12-01: office-entered candidates were
+ * invisible on the lectures page because of the old sourceGirl filter).
  *
  * POST: the manager records the contact outcome for one of his intakes
  * (Phase 1 funnel engine — outcome text is ALWAYS required, even when he
@@ -23,6 +27,7 @@ import {
   recordManagerContact,
 } from '@/lib/recruitmentV2/funnel';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
+import { filterContactRows } from '@/lib/recruitmentV2/contactList';
 import {
   CANDIDATE_V2_COLS,
   getRecruitmentV2Store,
@@ -71,14 +76,10 @@ export async function GET(request: NextRequest) {
     }
     const store = getRecruitmentV2Store();
     const rows = await store.listCandidateRows();
-    const mine = rows.filter((r) => {
-      if (!String(r[CANDIDATE_V2_COLS.sourceGirl] ?? '').trim()) return false; // V2 intakes only
-      if (!isManager) return true;
-      // Pipe-list aware: a general manager (dataZone
-      // 'الإسكندرية|القاهرة|المنصورة') must see every governorate he
-      // covers — exact-equality matching matched nothing for him.
-      return canManagerAccessCandidate(gov, String(r[GOVERNORATE_COL] ?? ''));
-    });
+    // Active candidates only (pipeline status col 15: '' or 'active'),
+    // governorate-scoped for managers — office-entered candidates
+    // (empty sourceGirl) are included, archived rows are not.
+    const mine = filterContactRows(rows, { isManager, governorate: gov });
     const out = [];
     for (const row of mine) {
       const candidateId = String(row[0] ?? '').trim();

@@ -243,6 +243,32 @@ export function papersComplete(
   return missingPapers(checklist, vehicleType, vehiclePlan).length === 0;
 }
 
+/**
+ * Arabic labels for the missing papers, with receipt progress counted:
+ * when 1 of the 2 required amanah receipts is already recorded the label
+ * says so explicitly ("مسجل 1 من 2") instead of only naming the item —
+ * the old label alone never told the manager how many copies were done
+ * (walkthrough 2026-12-01: the manager could not tell 0 from 1 of 2).
+ */
+export function missingPaperLabels(
+  checklist: PapersChecklist,
+  vehicleType?: unknown,
+  vehiclePlan?: unknown
+): string[] {
+  const missing = missingPapers(checklist, vehicleType, vehiclePlan);
+  return missing.map((t) => {
+    if (t === 'receipt') {
+      const done = checklist.receipts.length;
+      if (done > 0 && done < RECEIPTS_REQUIRED) {
+        const amount = RECEIPT_AMANAH_AMOUNT_EGP.toLocaleString('en-US');
+        const total = RECEIPTS_TOTAL_EGP.toLocaleString('en-US');
+        return `الإيصالات (إيصالا الأمانة — مسجل ${done} من ${RECEIPTS_REQUIRED} × ${amount} جنيه = ${total} جنيه)`;
+      }
+    }
+    return PAPER_TYPE_LABELS_AR[t];
+  });
+}
+
 export function papersStatus(
   checklist: PapersChecklist,
   vehicleType?: unknown,
