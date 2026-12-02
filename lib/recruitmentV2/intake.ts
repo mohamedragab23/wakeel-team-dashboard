@@ -60,6 +60,29 @@ export function normalizePhoneForCompare(phone: string): string {
   return digits;
 }
 
+/**
+ * Canonical Egyptian mobile for storage: `01XXXXXXXXX` (11 digits).
+ *
+ * Girls paste numbers copied from WhatsApp (`+20 101 234 5678`), and
+ * intake rows are written with USER_ENTERED — Sheets parses a leading
+ * `+` as a formula, so the cell becomes `#ERROR!` and the number is
+ * lost (6 rows hit so far). Normalizing at write time makes every
+ * stored phone a plain digit string Sheets can never mistake for a
+ * formula. Rule: strip all non-digits, drop a leading `20` country
+ * code, ensure a leading `0`.
+ */
+export function normalizePhoneForStorage(phone: string): string {
+  let digits = String(phone ?? '').replace(/\D/g, '');
+  if (digits.startsWith('20')) digits = digits.slice(2);
+  if (!digits.startsWith('0')) digits = '0' + digits;
+  return digits;
+}
+
+/** True when the value normalizes to a valid Egyptian mobile: 11 digits, `01...`. */
+export function isValidEgyptianMobile(phone: string): boolean {
+  return /^01\d{9}$/.test(normalizePhoneForStorage(phone));
+}
+
 export function validateIntakeInput(input: IntakeInput): string[] {
   const problems: string[] = [];
   if (!String(input.fullName ?? '').trim()) {
@@ -68,8 +91,12 @@ export function validateIntakeInput(input: IntakeInput): string[] {
   const phone = String(input.phone ?? '').trim();
   if (!phone) {
     problems.push('رقم تليفون المتقدم مطلوب');
-  } else if (normalizePhoneForCompare(phone).length < 10) {
-    problems.push('رقم التليفون غير صحيح — لازم 10 أرقام على الأقل');
+  } else if (phone.startsWith('=')) {
+    // A leading `=` is a formula in Sheets (USER_ENTERED) — reject
+    // outright instead of letting the normalizer silently clean it.
+    problems.push('رقم التليفون غير صحيح — مينفعش يبدأ بعلامة =');
+  } else if (!isValidEgyptianMobile(phone)) {
+    problems.push('رقم التليفون غير صحيح — لازم يكون رقم موبايل مصري 11 رقم يبدأ بـ 01');
   }
   if (!String(input.governorate ?? '').trim()) {
     problems.push('المحافظة مطلوبة');
@@ -118,7 +145,9 @@ export function buildIntakeCandidate(
   const fields = defaultCandidateFields(
     {
       fullName: String(input.fullName ?? '').trim(),
-      phone: String(input.phone ?? '').trim(),
+      // Normalized to canonical `01XXXXXXXXX` — the raw pasted value
+      // (`+20...`) would become a `#ERROR!` formula cell in Sheets.
+      phone: normalizePhoneForStorage(input.phone),
       jobAd: String(input.adTitle ?? '').trim() || String(input.adId ?? '').trim(),
       governorate: String(input.governorate ?? '').trim(),
       zone: String(input.zone ?? '').trim(),
