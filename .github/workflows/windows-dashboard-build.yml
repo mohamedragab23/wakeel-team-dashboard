@@ -1,0 +1,33 @@
+name: Windows dashboard build
+
+on:
+  push:
+    branches: [main, codex/server-parity-20261215]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+      - run: npm ci --no-audit --no-fund
+      - name: Test shifts, ticket reliability, and assignments
+        run: npx --yes tsx --test lib/shiftHoursReview.test.ts lib/shiftSupervisorScope.test.ts lib/ticketing/ticketReliability.test.ts lib/recruitmentV2/distributionEscalation.test.ts lib/recruitmentV2/handoff.test.ts
+      - run: npm run build
+      - name: Package dashboard build
+        run: python scripts/package-windows-dashboard.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wakeel-windows-dashboard
+          path: dashboard-build.zip
+          if-no-files-found: error
+          retention-days: 14
