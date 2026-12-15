@@ -29,7 +29,7 @@ import {
 import type { EquipmentLiability } from './liability';
 import type { SupervisorSheetLine } from './deductionsSheet';
 
-export const SUPERVISOR_DEDUCTION_LABELS = ['سوالب سابقة', 'سلفة', 'خصم تشغيل'] as const;
+export const SUPERVISOR_DEDUCTION_LABELS = ['سوالب سابقة', 'سلفة', 'خصم تشغيل', 'معدات'] as const;
 export type SupervisorDeductionLabel = (typeof SUPERVISOR_DEDUCTION_LABELS)[number];
 
 export function isSupervisorDeductionLabel(v: unknown): v is SupervisorDeductionLabel {
@@ -66,7 +66,7 @@ export function validateSupervisorDeduction(input: SupervisorDeductionInput): st
   if (!String(input.supervisorCode ?? '').trim()) errors.push('كود المشرف مطلوب');
   if (!String(input.cycleId ?? '').trim()) errors.push('دورة القبض مطلوبة');
   if (!isSupervisorDeductionLabel(input.label)) {
-    errors.push('نوع الخصم لازم يكون واحد من: سوالب سابقة / سلفة / خصم تشغيل');
+    errors.push('نوع الخصم لازم يكون واحد من: سوالب سابقة / سلفة / خصم تشغيل / معدات');
   }
   if (
     typeof input.amountEgp !== 'number' ||

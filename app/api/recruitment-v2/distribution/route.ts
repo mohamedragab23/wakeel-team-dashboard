@@ -1,3 +1,7 @@
+import { riderCodeError } from '@/lib/recruitmentV2/activation';
+import { requireManagerOrAdmin } from '@/lib/recruitmentV2/managerAccess';
+import { canAssignSupervisor } from '@/lib/recruitmentV2/assignmentAccess';
+import {verifyRoster} from '@/lib/recruitmentV2/verifyRoster';
 /**
  * Recruitment V2 — distribution API (Phase 3 + 22:21 fix).
  *
@@ -19,9 +23,6 @@
  * candidate-row update, so a retry after a partial failure is safe.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { extractBearerToken } from '@/lib/requestAuth';
-import { verifyToken } from '@/lib/auth';
-import { assertRecruitmentApiAccess } from '@/lib/recruitment/recruitmentAuth';
 import { getAllSupervisors } from '@/lib/adminService';
 import {
   ACTIVATION_STATUS_VALUE,
@@ -33,6 +34,7 @@ import { isAwaitingDistribution } from '@/lib/recruitmentV2/pickup';
 import { buildRiderRow } from '@/lib/recruitmentV2/riders';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import { getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
+import { confirmationTimes } from '@/lib/recruitmentV2/distributionEscalation';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,23 +42,7 @@ type Decoded = { role?: string; code?: string; name?: string; dataZone?: string 
 
 const GOVERNORATE_COL = 24;
 
-async function requireManagerOrAdmin(request: NextRequest): Promise<
-  | { ok: true; decoded: Decoded }
-  | { ok: false; response: NextResponse }
-> {
-  const token = extractBearerToken(request);
-  if (!token) {
-    return { ok: false, response: NextResponse.json({ success: false, error: 'غير مصرح' }, { status: 401 }) };
-  }
-  const decoded = verifyToken(token) as Decoded | null;
-  const denied = await assertRecruitmentApiAccess(decoded);
-  if (denied) return { ok: false, response: denied };
-  const role = decoded?.role ?? '';
-  if (role !== 'admin' && role !== 'recruitment_manager') {
-    return { ok: false, response: NextResponse.json({ success: false, error: 'مسئول التعيينات أو الأدمن فقط' }, { status: 403 }) };
-  }
-  return { ok: true, decoded: decoded as Decoded };
-}
+
 
 function managerGovernorate(decoded: Decoded): string {
   return String(decoded.dataZone ?? '').trim();
@@ -75,8 +61,10 @@ export async function GET(request: NextRequest) {
       );
     }
     const store = getRecruitmentV2Store();
-    const rows = await store.listCandidateRows();
-    const awaiting = rows
+    const [rows, events] = await Promise.all([store.listCandidateRows(), store.listFunnelEvents()]);
+    const times = confirmationTimes(events);
+      const nowMs = Date.now();
+      const awaiting = rows
       .filter((r) => {
         if (
           !isAwaitingDistribution({
@@ -89,16 +77,27 @@ export async function GET(request: NextRequest) {
         if (!isManager) return true;
         return canManagerAccessCandidate(gov, String(r[GOVERNORATE_COL] ?? ''));
       })
-      .map((r) => ({
+        .map((r) => {
+          const activationDate = String(r[11] ?? '');
+          const confirmedAt = times.get(String(r[0] ?? '').trim());
+          const parsed = confirmedAt ? Date.parse(confirmedAt) : NaN;
+          const waitMinutes = Number.isFinite(parsed) && parsed <= nowMs ? Math.floor((nowMs - parsed) / 60000) : null;
+          const slaBucket = waitMinutes === null ? 'وقت التفعيل غير متاح' : waitMinutes >= 120 ? 'تصعيد بعد ساعتين' : waitMinutes >= 30 ? 'متابعة بعد 30 دقيقة' : 'داخل المتابعة';
+          return {
         candidateId: String(r[0] ?? '').trim(),
         fullName: String(r[1] ?? ''),
         phone: String(r[2] ?? ''),
         governorate: String(r[24] ?? ''),
         zone: String(r[25] ?? ''),
+        issue: riderCodeError(String(r[40] ?? '')) || (!String(r[1] ?? '').trim() ? 'اسم الطيار مطلوب' : !(String(r[24] ?? '').trim() || String(r[25] ?? '').trim()) ? 'راجع المنطقة والمحافظة' : null),
         riderCode: String(r[40] ?? ''),
-        activationDate: String(r[11] ?? ''),
+          activationDate,
+          confirmedAt,
+          waitMinutes,
+          slaBucket,
         equipmentStatus: String(r[12] ?? ''),
-      }));
+          };
+        });
     const supervisors = (await getAllSupervisors(false)).map((s) => ({
       code: s.code,
       name: s.name,
@@ -114,6 +113,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const auth = await requireManagerOrAdmin(request);
   if (!auth.ok) return auth.response;
+  if (!canAssignSupervisor(auth.decoded.role)) {
+    return NextResponse.json({ success: false, error: 'اختيار مشرف العمليات متاح للأدمن فقط' }, { status: 403 });
+  }
   try {
     const body = (await request.json()) as {
       candidateId?: string;
@@ -168,6 +170,7 @@ export async function POST(request: NextRequest) {
     // المناديب row first (idempotent retry): create it, or update the
     // supervisor + status when it already exists — never duplicate.
     const riderRow = await store.upsertRiderRow(built.row);
+    await verifyRoster(built.row);
     if (result.alreadyAssigned) {
       return NextResponse.json({
         success: true,

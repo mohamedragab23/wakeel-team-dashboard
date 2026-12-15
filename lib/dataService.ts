@@ -68,7 +68,7 @@ function normSupervisorCodeForMatch(code: string): string {
     .replace(/^0+(?=\d)/, '');
 }
 
-function readAssignedRiders(rows: unknown[][], ownsRider: (code: string) => boolean): Rider[] {
+export function readAssignedRiders(rows: unknown[][], ownsRider: (code: string) => boolean): Rider[] {
   const riders: Rider[] = [];
   for (const row of rows.slice(1)) {
     const code = String(row[0] ?? '').trim();
@@ -88,6 +88,10 @@ function readAssignedRiders(rows: unknown[][], ownsRider: (code: string) => bool
     });
   }
   return riders;
+}
+
+export async function getAssignedRidersForReview(): Promise<Rider[]> {
+  return readAssignedRiders(await getSheetDataOrThrow('المناديب', false), () => true);
 }
 
 /** The signed-in supervisor's current roster is an access boundary. */

@@ -1,3 +1,4 @@
+import { normalizeAnyDateToIso } from '@/lib/performanceDaySheet';
 import { NextRequest, NextResponse } from 'next/server';
 import { extractBearerToken } from '@/lib/requestAuth';
 import { verifyToken } from '@/lib/auth';
@@ -10,33 +11,7 @@ import { getMainSpreadsheetId, getSheetsClientFor } from '@/lib/googleSheetsAuth
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-function toLocalIsoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
 
-function normalizeAnyDateToIso(v: any): string | null {
-  if (!v) return null;
-  if (v instanceof Date && Number.isFinite(v.getTime())) return toLocalIsoDate(v);
-  const s = String(v).trim();
-  if (!s) return null;
-  const mIso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (mIso) return `${mIso[1]}-${mIso[2]}-${mIso[3]}`;
-  const mSlash = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (mSlash) {
-    const a = parseInt(mSlash[1], 10);
-    const b = parseInt(mSlash[2], 10);
-    const y = parseInt(mSlash[3], 10);
-    const month = a > 12 ? b : a;
-    const day = a > 12 ? a : b;
-    const d = new Date(y, month - 1, day);
-    return Number.isFinite(d.getTime()) ? toLocalIsoDate(d) : null;
-  }
-  const d = new Date(s);
-  return Number.isFinite(d.getTime()) ? toLocalIsoDate(d) : null;
-}
 
 function groupContiguousDescending(rows: number[]): Array<{ startRow: number; endRow: number }> {
   // rows are 1-based sheet row numbers, expected sorted DESC.

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { authFetch } from '@/lib/authFetch';
+import { getStoredUser } from '@/lib/clientSession';
 import { INTAKE_GOVERNORATES } from '@/lib/recruitmentV2/governorates';
 import { isReactivationReadyForDistribution } from '@/lib/recruitmentV2/reactivationDistribution';
 
@@ -75,6 +76,7 @@ export default function ReactivationPage() {
   const [lectureDateById, setLectureDateById] = useState<Record<string, string>>({});
   const [absenceReasonById, setAbsenceReasonById] = useState<Record<string, string>>({});
   const [supervisorById, setSupervisorById] = useState<Record<string, string>>({});
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,6 +97,7 @@ export default function ReactivationPage() {
   }, []);
 
   useEffect(() => {
+    setIsAdmin(getStoredUser()?.role === 'admin');
     void load();
   }, [load]);
 
@@ -412,7 +415,7 @@ export default function ReactivationPage() {
                 {r.activationConfirmed && !r.equipmentReissued && (
                   <span className="text-sm text-emerald-300">جاهز للاستلام ✓</span>
                 )}
-                {isReactivationReadyForDistribution(r) && (
+                {isReactivationReadyForDistribution(r) && isAdmin && (
                   <>
                     <label className="text-sm">
                       المشرف
@@ -442,6 +445,9 @@ export default function ReactivationPage() {
                       {r.distributedSupervisorCode ? 'إعادة التوزيع' : 'توزيع'}
                     </button>
                   </>
+                )}
+                {isReactivationReadyForDistribution(r) && !isAdmin && !r.distributedSupervisorCode && (
+                  <span className="text-sm">بانتظار الأدمن لتحديد المشرف.</span>
                 )}
               </div>
             </div>

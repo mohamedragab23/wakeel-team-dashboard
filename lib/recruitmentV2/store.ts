@@ -334,6 +334,7 @@ export type RecruitmentV2Store = {
   updateCandidateCells(candidateId: string, cells: Record<number, string>): Promise<void>;
   /** Append one notification row to إشعارات_التعيين (targetRole recruitment_manager). */
   appendNotificationRow(row: unknown[]): Promise<void>;
+  hasNotification(notificationId: string): Promise<boolean>;
   listManagers(): Promise<ManagerProfile[]>;
   listReactivations(): Promise<ReactivationRecord[]>;
   appendReactivation(record: ReactivationRecord): Promise<void>;
@@ -384,6 +385,9 @@ export class InMemoryRecruitmentV2Store implements RecruitmentV2Store {
   }
   async appendNotificationRow(row: unknown[]): Promise<void> {
     this.notifications.push([...row]);
+  }
+  async hasNotification(notificationId: string): Promise<boolean> {
+    return this.notifications.some((row) => String(row[0] ?? '') === notificationId);
   }
   async listCandidates(): Promise<Candidate[]> {
     return this.candidateRows
@@ -509,6 +513,10 @@ export class SheetsRecruitmentV2Store implements RecruitmentV2Store {
   async appendNotificationRow(row: unknown[]): Promise<void> {
     await this.appendValues(`${SHEET_NOTIFICATIONS}!A:ZZ`, [row]);
   }
+  async hasNotification(notificationId: string): Promise<boolean> {
+    const rows = await this.readValues(`${SHEET_NOTIFICATIONS}!A:A`);
+    return rows.some((row) => String(row[0] ?? '').trim() === notificationId);
+  }
   async listReactivations(): Promise<ReactivationRecord[]> {
     return this.readTab(V2_TAB_REACTIVATIONS, reactivationFromRow);
   }
@@ -590,6 +598,9 @@ export class SheetsRecruitmentV2Store implements RecruitmentV2Store {
           `تعذر تحديث صف المناديب للكود ${String(row[0] ?? '')} — ${msg}.`
         );
       }
+      await (await import('@/lib/cacheInvalidation')).invalidateRiderWorkflowCaches({
+        oldSupervisorCode: String(dataRows[idx]?.[3] ?? ''), newSupervisorCode: row[3]
+      });
       return { created: false, sheetRow };
     }
     try {
@@ -600,6 +611,7 @@ export class SheetsRecruitmentV2Store implements RecruitmentV2Store {
         `تعذر إضافة صف المناديب للكود ${String(row[0] ?? '')} — ${msg}.`
       );
     }
+    await (await import('@/lib/cacheInvalidation')).invalidateRiderWorkflowCaches({newSupervisorCode: row[3]});
     return { created: true, sheetRow: values.length + 1 };
   }
   async listCandidates(): Promise<Candidate[]> {
@@ -630,16 +642,14 @@ export class SheetsRecruitmentV2Store implements RecruitmentV2Store {
     if (sheetRow < 0) {
       throw new RecruitmentV2Error(`المرشح ${candidateId} غير موجود`);
     }
-    const row = [...(rows[sheetRow - 1] || [])];
-    while (row.length < 58) row.push('');
-    for (const [col, value] of Object.entries(cells)) row[Number(col)] = value;
+    const { candidateCellRanges } = await import('./candidateCellRanges');
+    const data = candidateCellRanges(SHEET_CANDIDATES, sheetRow, cells);
+    if (!data.length) return;
     const { getSheetsClientFor } = await import('@/lib/googleSheetsAuth');
     const sheets = await getSheetsClientFor('main');
-    await sheets.spreadsheets.values.update({
+    await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId: this.spreadsheetId,
-      range: `${SHEET_CANDIDATES}!A${sheetRow}:BF${sheetRow}`,
-      valueInputOption: 'USER_ENTERED',
-      requestBody: { values: [row] },
+      requestBody: { valueInputOption: 'USER_ENTERED', data },
     });
   }
   async listManagers(): Promise<ManagerProfile[]> {

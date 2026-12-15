@@ -8,7 +8,7 @@
  * - carry-forward shortfall (request − actual per cycle)
  */
 
-import { egpToMilliemes, milliemesToEgp } from '@/lib/money';
+import { egpToMilliemes, milliemesToEgp, splitInstallmentsMilliemes } from '@/lib/money';
 import { normalizeRiderCodeForPerformance } from '@/lib/riderCodeUtils';
 
 /** Hard maximum NEW installment portion per payout cycle (300 EGP). */
@@ -84,14 +84,7 @@ export function splitInstallmentsMilliemesCapped(
   totalMilli: number,
   maxParts = 6
 ): number[] {
-  let remaining = Math.max(0, Math.trunc(totalMilli));
-  const out: number[] = [];
-  while (remaining > 0 && out.length < maxParts) {
-    const chunk = Math.min(MAX_CYCLE_INSTALLMENT_MILLI, remaining);
-    out.push(chunk);
-    remaining -= chunk;
-  }
-  return out;
+  return maxParts > 0 ? splitInstallmentsMilliemes(totalMilli, maxParts) : [];
 }
 
 export function declaredPaidFromStatus(params: {

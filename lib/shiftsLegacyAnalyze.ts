@@ -1,4 +1,5 @@
 import { getShiftsSheetData } from '@/lib/googleSheets';
+import { calculateReviewHours, reviewDates } from '@/lib/shiftHoursReview';
 import {
   buildEmployeesFromAllSheet,
   computeCityPivotForDate,
@@ -75,7 +76,8 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
         assignedRowsByDate: {},
         unassignedRowsByDate: {},
         supervisorOptions: [],
-        supervisorSummaryByDate: {},
+        supervisorSummaryByDate: {} as Record<string, Array<{ supervisor: string; total: number; booked: number; notBooked: number; pct: number; totalBookedHours: number }>>,
+        reviewHoursByDate: {} as Record<string,ReturnType<typeof calculateReviewHours>>,
       },
     };
   }
@@ -100,7 +102,7 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
     allShiftObjects.flatMap((obj) => sanitizeShiftObjectsLikeLegacy(obj))
   );
 
-  const availableDates = listAvailableDates(shiftRows);
+  const availableDates = Array.from(new Set([...listAvailableDates(shiftRows),...reviewDates(allShiftObjects)])).sort();
   const datesUsed = pickDatesUsed({
     availableDates,
     selectedDates: input.selectedDates || [],
@@ -119,10 +121,12 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
     string,
     Array<{ supervisor: string; total: number; booked: number; notBooked: number; pct: number; totalBookedHours: number }>
   > = {};
+  const reviewHoursByDate:Record<string,ReturnType<typeof calculateReviewHours>> = {};
 
   const totalEmployees = employees.length;
 
   for (const d of datesUsed) {
+    reviewHoursByDate[d] = calculateReviewHours(allShiftObjects, d, employees);
     const shiftsForDate = shiftRows.filter((r) => norm(r.planned_start_date) === d);
     const joined = joinShiftsWithEmployees(shiftsForDate, employees);
     const assignedSet = new Set(joined.map((r) => norm(r.employee_id)).filter(Boolean));
@@ -162,7 +166,7 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
       const total = empIdsForSup.length;
       const notBookedCount = Math.max(0, total - bookedCount);
       const pct = total > 0 ? (bookedCount / total) * 100 : 0;
-      const totalBookedHours = bookedRows.reduce((sum, r) => sum + (Number(r.shift_hours) || 0), 0);
+      const totalBookedHours = reviewHoursByDate[d].rows.filter(r=>idSet.has(r.employee_id)).reduce((sum,r)=>sum+r.booked_hours,0);
 
       supSummary.push({
         supervisor: sup,
@@ -206,6 +210,7 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
       unassignedRowsByDate,
       supervisorOptions,
       supervisorSummaryByDate,
+      reviewHoursByDate,
     },
   };
 }

@@ -4,6 +4,7 @@ import { authFetch } from '@/lib/authFetch';
 import { useEffect, useState } from 'react'
 import Link from 'next/link';
 import { usePageNotify } from '@/lib/usePageNotify';
+import SupervisorHandoff from '@/components/SupervisorHandoff';
 import Layout from '@/components/Layout';
 import DashboardStats from '@/components/DashboardStats';
 import PerformanceChart from '@/components/PerformanceChart';
@@ -239,7 +240,8 @@ export default function DashboardPage() {
             <p className="text-gray-600 text-sm sm:text-base break-words">نظرة عامة على الأداء والإحصائيات</p>
           </div>
 
-          {metadataAlert && (
+          <SupervisorHandoff />
+        {metadataAlert && (
             <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
               <p className="font-medium">{metadataAlert.message}</p>
               <Link href="/rider-metadata-audit" className="text-sm text-amber-800 underline mt-1 inline-block">
@@ -552,6 +554,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        <SupervisorHandoff />
         {metadataAlert && (
           <div className="rounded-[var(--v2-radius-lg)] border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-amber-100">
             <p className="font-medium">{metadataAlert.message}</p>

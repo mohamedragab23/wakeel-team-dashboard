@@ -50,15 +50,13 @@ describe('4D.5.4.8 activation requires authoritative riderCode', () => {
     );
   });
 
-  it('allows activation when legitimate riderCode + activation date provided', () => {
-    // P0-2 tightened activation: it now requires a confirmed attended
-    // lecture, with activation = lecture + 1 day — so the fixture carries
-    // one (Sun 2026-08-02 lecture → Mon 2026-08-03 activation).
-    const existing = candidate({
-      activationStatus: 'غير مفعل',
-      lectureAttendance: 'حضر',
-      lectureDate: '2026-08-02',
-    });
+  it('requires attendance even with an approved code and date', () => {
+    assert.match(String(validateActivationPatch(candidate({activationStatus:'غير مفعل'}),{
+      activationStatus:'مفعل - تم القبول',riderCode:'4821034',activationDate:'2026-08-03'
+    })),/حضور المحاضرة/);
+  });
+  it('allows activation after attendance with legitimate code and next-day activation', () => {
+    const existing = candidate({ activationStatus: 'غير مفعل',lectureAttendance:'حضر',lectureDate:'2026-08-02' });
     assert.equal(
       validateActivationPatch(existing, {
         activationStatus: 'مفعل - تم القبول',

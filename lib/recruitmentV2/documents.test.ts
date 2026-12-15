@@ -306,7 +306,7 @@ describe('searchCandidatesForDocuments (P2-14: name/phone search)', () => {
   it('matches by phone digit substring (spaces/dashes/Arabic digits ignored)', () => {
     assert.deepEqual(searchCandidatesForDocuments(rows, '011 9876', all).map((h) => h.candidateId), ['c_2']);
     assert.deepEqual(searchCandidatesForDocuments(rows, '٠١٠٩٩٩٩', all).map((h) => h.candidateId), ['c_4']);
-    assert.equal(normalizePhoneDigits('٠١٠١-٢٣٤'), '0101234');
+    assert.equal(normalizePhoneDigits('٠١٠١-٢٣٤'), '101234');
   });
   it('needs at least 4 phone digits — short queries do not match every phone', () => {
     assert.deepEqual(searchCandidatesForDocuments(rows, '010', all), []);

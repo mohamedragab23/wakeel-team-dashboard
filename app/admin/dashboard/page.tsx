@@ -42,32 +42,34 @@ export default function AdminDashboardPage() {
     refetchOnMount: false,
     refetchOnWindowFocus: false });
 
-  const { data: assignmentRequestsData } = useQuery({
+  const { data: assignmentRequestsData, isError: assignmentRequestsDataFailed } = useQuery({
     queryKey: ['assignment-requests', 'pending'],
     queryFn: async () => {
       const res = await authFetch('/api/assignment-requests?status=pending');
       const data = await res.json();
-      return data.success ? data.data : [];
+      if (!data.success) throw Error('تعذر التحميل');
+      return data.data;
     },
     staleTime: 2 * 60 * 1000, // 2 minutes - refresh more often for requests
     gcTime: 10 * 60 * 1000 });
 
-  const { data: terminationRequestsData } = useQuery({
+  const { data: terminationRequestsData, isError: terminationRequestsDataFailed } = useQuery({
     queryKey: ['termination-requests', 'pending'],
     queryFn: async () => {
       const res = await authFetch('/api/termination-requests?status=pending');
       const data = await res.json();
-      return data.success ? data.data : [];
+      if (!data.success) throw Error('تعذر التحميل');
+      return data.data;
     },
     staleTime: 2 * 60 * 1000, // 2 minutes
     gcTime: 10 * 60 * 1000 });
 
-  const { data: equipmentDeliveriesPending } = useQuery({
+  const { data: equipmentDeliveriesPending, isError: equipmentDeliveriesPendingFailed } = useQuery({
     queryKey: ['equipment-deliveries', 'pending', 'dashboard'],
     queryFn: async () => {
       const res = await authFetch('/api/equipment-deliveries?status=pending');
       const data = await res.json();
-      if (!data.success) return [];
+      if (!data.success) throw Error('تعذر التحميل');
       return data.data as unknown[];
     },
     staleTime: 60 * 1000,
@@ -76,12 +78,12 @@ export default function AdminDashboardPage() {
     refetchInterval: 2 * 60 * 1000,
     retry: false });
 
-  const { data: equipmentReturnsPending } = useQuery({
+  const { data: equipmentReturnsPending, isError: equipmentReturnsPendingFailed } = useQuery({
     queryKey: ['equipment-returns', 'pending', 'dashboard'],
     queryFn: async () => {
       const res = await authFetch('/api/equipment-returns?status=pending');
       const data = await res.json();
-      if (!data.success) return [];
+      if (!data.success) throw Error('تعذر التحميل');
       return data.data as unknown[];
     },
     staleTime: 60 * 1000,
@@ -90,12 +92,12 @@ export default function AdminDashboardPage() {
     refetchInterval: 2 * 60 * 1000,
     retry: false });
 
-  const { data: deductionsImportLog } = useQuery({
+  const { data: deductionsImportLog, isError: deductionsImportLogFailed } = useQuery({
     queryKey: ['deductions-import-log', 'dashboard'],
     queryFn: async () => {
       const res = await authFetch('/api/admin/deductions-import-log?limit=10');
       const data = await res.json();
-      if (!data.success) return [];
+      if (!data.success) throw Error('تعذر التحميل');
       return data.data as {
         at: string;
         supervisorCode: string;
@@ -165,7 +167,10 @@ export default function AdminDashboardPage() {
           ))}
         </div>
 
-        {/* Pending Requests Alerts */}
+        {(assignmentRequestsDataFailed || terminationRequestsDataFailed || equipmentDeliveriesPendingFailed || equipmentReturnsPendingFailed || deductionsImportLogFailed) && <div role="alert" className="rounded bg-amber-100 text-amber-950 p-3">
+          تعذر تحديث بعض الطلبات. لا تعتبر الأعداد الناقصة صفرًا.
+          {[assignmentRequestsDataFailed && 'الإسناد',terminationRequestsDataFailed && 'الإنهاء',equipmentDeliveriesPendingFailed && 'التسليم',equipmentReturnsPendingFailed && 'الاسترجاع',deductionsImportLogFailed && 'الخصومات'].filter(Boolean).join(' • ')}
+        </div>}
         {(assignmentRequestsData?.length > 0 ||
           terminationRequestsData?.length > 0 ||
           (equipmentDeliveriesPending?.length ?? 0) > 0 ||

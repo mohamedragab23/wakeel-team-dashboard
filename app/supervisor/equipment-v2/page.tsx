@@ -10,8 +10,7 @@ import { useQuery } from '@tanstack/react-query';
  * The supervisor enters HIS OWN deductions for HIS riders only, and
  * submits his final declaration. A declaration NEVER auto-adjusts a debt:
  * a mismatch goes to the review list for financial review.
- * Reachable at /supervisor/equipment-v2 (no menu link yet — menu wiring
- * touches existing files and needs Mohamed's approval first).
+ * Equipment installments are entered by the supervisor like other deductions.
  */
 
 type Rider = { code: string; name: string; region?: string };
@@ -91,6 +90,7 @@ export default function SupervisorEquipmentV2Page() {
       if (!res.ok || !out.success) throw new Error(out.error || 'فشل الحفظ');
       setMessage({ ok: true, text: out.message || 'تم الحفظ' });
       setRows([{ label: 'سلفة', amountEgp: '', note: '' }]);
+      setDecl({ debt: '', cash: '', deducted: '', remaining: '', isFinal: true });
       void dataQuery.refetch();
     } catch (err) {
       setMessage({ ok: false, text: err instanceof Error ? err.message : 'حدث خطأ' });
@@ -103,9 +103,9 @@ export default function SupervisorEquipmentV2Page() {
     <Layout>
       <div className="max-w-[1200px] mx-auto space-y-6">
         <div>
-          <h1 className="text-2xl font-bold">خصومات وإقرارات المعدات (V2)</h1>
+          <h1 className="text-2xl font-bold">الاستقطاعات وإقرارات المعدات</h1>
           <p className="text-sm text-[rgba(234,240,255,0.65)]">
-            أدخل خصومات طياريك (سوالب سابقة / سلفة / خصم تشغيل) وإقرارك النهائي. الإقرار لا يعدّل أي
+            أدخل كل الاستقطاعات، بما فيها قسط المعدات، وإقرارك النهائي. الإقرار لا يعدّل أي
             مديونية تلقائياً — أي اختلاف يروح للمراجعة المالية.
           </p>
         </div>
@@ -152,13 +152,14 @@ export default function SupervisorEquipmentV2Page() {
           </div>
 
           <div>
-            <h3 className="font-bold mb-2">الخصومات الأخرى</h3>
+            <h3 className="font-bold mb-2">الاستقطاعات</h3>
             {rows.map((row, i) => (
               <div key={i} className="grid grid-cols-1 md:grid-cols-3 gap-2 mb-2">
                 <select className={inputCls} value={row.label} onChange={(e) => setRow(i, { label: e.target.value })}>
                   <option value="سوالب سابقة">سوالب سابقة</option>
                   <option value="سلفة">سلفة</option>
                   <option value="خصم تشغيل">خصم تشغيل</option>
+                  <option value="معدات">قسط معدات</option>
                 </select>
                 <input
                   type="number"

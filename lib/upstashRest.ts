@@ -174,3 +174,18 @@ export async function redisLRange(key: string, start: number, stop: number): Pro
 export function isUpstashConfigured(): boolean {
   return isRedisCacheConfigured();
 }
+
+/** Serialize sheet read/modify/write operations across server instances. */
+export async function withSheetWriteLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const token = crypto.randomUUID();
+  const lockKey = 'sheets:write:' + key;
+  const acquired = await redisSetNxDetailed(lockKey, token, 960);
+  if (acquired !== 'acquired') throw new Error(acquired === 'busy'
+    ? 'عملية حفظ أخرى قيد التنفيذ. أعد المحاولة بعد قليل.'
+    : 'تعذر تأمين عملية الحفظ. أعد المحاولة بعد قليل.');
+  try {
+    return await work();
+  } finally {
+    await commandPost(['EVAL', "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end return 0", 1, lockKey, token]);
+  }
+}

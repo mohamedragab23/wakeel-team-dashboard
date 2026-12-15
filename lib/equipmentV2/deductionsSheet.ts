@@ -12,8 +12,7 @@
  *   ONE row per rider. Contract is always "Wakeel".
  *
  * MERGE RULE (confirmed by Mohamed, 2026-11-29):
- * - Equipment is auto-calculated by the engine; all other deductions are
- *   decided by the supervisor (previous debt, advance, operating deduction).
+ * - All deduction components, including equipment, are entered by the supervisor.
  * - One row per rider with the TOTAL deduction; the Reason column lists ALL
  *   components joined with " + ", each rendered as "<label> <amount>", e.g.
  *   "معدات 300 + سلفه 200 + مديونية سابقه 100" for a total of 600.
@@ -231,7 +230,17 @@ export function buildDeductionsSheet(input: BuildDeductionsSheetInput): Deductio
       exceptions.push({ riderCode, reason: problem });
       continue;
     }
-    ensureRider(riderCode).supervisor.push({ label: line.reason, amountEgp: line.amountEgp });
+    const rider = ensureRider(riderCode);
+    if (line.reason === EQUIPMENT_REASON_LABEL) {
+      if (rider.equipment.length > 0) {
+        blocked.add(riderCode);
+        exceptions.push({ riderCode, reason: 'أكثر من قسط معدات لنفس الطيار والدورة — راجع الطلبات' });
+        continue;
+      }
+      rider.equipment.push({ label: line.reason, amountEgp: line.amountEgp });
+    } else {
+      rider.supervisor.push({ label: line.reason, amountEgp: line.amountEgp });
+    }
   }
 
   const rows: DeductionsSheetRow[] = [];

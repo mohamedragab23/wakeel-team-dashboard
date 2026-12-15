@@ -54,8 +54,8 @@ export default function ResetManagerDataCard() {
     const selected = managers.find((m) => m.code === managerCode);
     const ok = window.confirm(
       clearAll
-        ? 'سيتم حذف كل داتا التعيينات بالكامل (جميع المرشحين وسجلات النشاط والإشعارات). هل أنت متأكد؟'
-        : `سيتم حذف كل بيانات مسؤول التعيينات ${selected?.name || managerCode} بشكل دائم من التعيينات. هل أنت متأكد؟`
+        ? 'سيتم حذف بيانات التعيينات المؤهلة للحذف لكل المسؤولين. سيتم الاحتفاظ بالمفعّلين وسجلات نشاطهم. هل أنت متأكد؟'
+        : `سيتم الاحتفاظ بالمفعّلين وسجلات نشاطهم. سيتم تصفير بيانات مسؤول التعيينات ${selected?.name || managerCode} بشكل دائم من التعيينات. هل أنت متأكد؟`
     );
     if (!ok) return;
 
@@ -66,7 +66,7 @@ export default function ResetManagerDataCard() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json' },
-        body: JSON.stringify({ managerCode, clearAll }) });
+        body: JSON.stringify({ managerCode, clearAll, confirmed: true }) });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'فشل تصفير البيانات');
       const data = json.data as {
@@ -81,7 +81,7 @@ export default function ResetManagerDataCard() {
       await queryClient.invalidateQueries({ queryKey: ['recruitment'] });
       setToast({
         type: 'success',
-        text: clearAll ? 'تم مسح كل داتا التعيينات بنجاح' : 'تم تصفير بيانات مسؤول التعيينات بنجاح' });
+        text: clearAll ? 'تم تصفير بيانات التعيينات المؤهلة للحذف' : 'تم تصفير بيانات مسؤول التعيينات بنجاح' });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'حدث خطأ';
       setToast({ type: 'error', text: msg });
@@ -125,7 +125,7 @@ export default function ResetManagerDataCard() {
           checked={clearAll}
           onChange={(e) => setClearAll(e.target.checked)}
         />
-        مسح كل داتا التعيينات بالكامل (بدء من جديد)
+        تصفير البيانات المؤهلة للحذف لكل مسؤولي التعيينات
       </label>
       {summary ? <p className="text-xs text-[rgba(234,240,255,0.8)]">{summary}</p> : null}
       <Toast message={toast} />

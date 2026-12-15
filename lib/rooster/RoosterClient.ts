@@ -78,13 +78,13 @@ async function resolveFreshLiveHeaders(): Promise<Record<string, string>> {
  * Rooster itself rejects), not a transient outage, so caching it is correct
  * and harmless.
  */
-async function fetchByWorkerId(numericId: string): Promise<RoosterSearchOutcome> {
+async function fetchByWorkerId(numericId: string, filterStatus: 'active_contract' | 'all' = 'active_contract'): Promise<RoosterSearchOutcome> {
   const headers = await resolveFreshLiveHeaders();
   const origin = getRoosterAppOrigin();
   const qs = new URLSearchParams({
     search_id: numericId,
     with_field: 'id_number',
-    filter_status: 'active_contract',
+    filter_status: filterStatus,
     with_contracts: 'true',
     // Required: without this, starting_point_ids always comes back [] even
     // when the rider has SPs assigned (confirmed live 2026-08-05).
@@ -249,6 +249,30 @@ export class RoosterClient {
 
     const matches = all.filter((emp) => employeeMatchesQuery(emp, params.type, query));
     return { success: true, employees: matches };
+  }
+
+  /**
+   * Contract lookup used by recruitment reconciliation.  It first checks the
+   * active roster, then explicitly asks Rooster for the historical employee
+   * record when the rider is no longer active.  Callers must still validate
+   * the returned contract/company and may never infer a date from a Sheet.
+   */
+  static async searchRiderContracts(query: string): Promise<RoosterSearchOutcome> {
+    const numeric = String(query ?? '').replace(/\D/g, '');
+    if (!numeric) return { success: false, reason: 'invalid_search_term' };
+    const key = `rider_search:contracts:v1:${numeric}`;
+    try {
+      return await withRoosterCache<RoosterSearchOutcome>(key, async () => {
+        const active = await withRoosterQueue(() => fetchByWorkerId(numeric, 'active_contract'));
+        if (active.success && active.employees.length > 0) return active;
+        // Historical lookup is intentionally a separate request.  An empty
+        // active result is not cached as “missing” until this fallback runs.
+        return await withRoosterQueue(() => fetchByWorkerId(numeric, 'all'));
+      });
+    } catch (err: any) {
+      logStructured('error', 'rider_contract_lookup_failed', { message: err?.message || String(err) });
+      return { success: false, reason: 'rooster_unavailable' };
+    }
   }
 
   /**

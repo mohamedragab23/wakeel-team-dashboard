@@ -91,13 +91,13 @@ export async function POST(request: NextRequest) {
 
     const store = getV2Store();
     const nowIso = new Date().toISOString();
-    const deductions = Array.isArray(body?.deductions) ? body.deductions : [];
+    const deductions: Array<{ label?: unknown; amountEgp?: unknown; note?: unknown }> = Array.isArray(body?.deductions) ? body.deductions : [];
     if (!deductions.length && !body?.declaration) {
       return NextResponse.json({ success: false, error: 'أدخل خصماً واحداً على الأقل أو إقراراً' }, { status: 400 });
     }
-    const saved: Array<ReturnType<typeof buildSupervisorDeductionRecord>> = [];
-    for (const raw of deductions) {
-      const record = buildSupervisorDeductionRecord(
+    // Validate the entire batch before writing its first row.
+    const saved = deductions.map((raw: { label?: unknown; amountEgp?: unknown; note?: unknown }) =>
+      buildSupervisorDeductionRecord(
         {
           riderCode,
           supervisorCode: supervisor.code,
@@ -109,11 +109,18 @@ export async function POST(request: NextRequest) {
         supervisor.code,
         `v2-ded-${randomUUID()}`,
         nowIso,
-      );
-      await store.appendSupervisorDeduction(record);
-      saved.push(record);
+      )
+    );
+    const equipment = saved.filter((record) => record.label === 'معدات');
+    if (equipment.length > 1) {
+      return NextResponse.json({ success: false, error: 'أدخل قسط معدات واحدًا فقط للطيار في الدورة' }, { status: 400 });
     }
-
+    if (equipment.length) {
+      const existing = await store.listSupervisorDeductions(cycleId);
+      if (existing.some((record) => record.riderCode === riderCode && record.label === 'معدات')) {
+        return NextResponse.json({ success: false, error: 'يوجد قسط معدات مسجل لهذا الطيار في الدورة؛ راجعه قبل الإضافة' }, { status: 409 });
+      }
+    }
     let declaration: ReturnType<typeof buildSupervisorDeclaration>['declaration'] | null = null;
     let review: ReturnType<typeof reviewDeclaration> | null = null;
     if (body?.declaration) {
@@ -136,12 +143,15 @@ export async function POST(request: NextRequest) {
         nowIso,
       );
       declaration = built.declaration;
-      await store.appendDeclaration(declaration);
       const liability = (await store.listLiabilities()).find((l) => l.riderCode === riderCode);
       if (liability) {
         review = reviewDeclaration(declaration, liability);
       }
     }
+    for (const record of saved) {
+      await store.appendSupervisorDeduction(record);
+    }
+    if (declaration) await store.appendDeclaration(declaration);
 
     const audit: Parameters<typeof appendAuditEntry>[1][] = [];
     const liabilities = await store.listLiabilities();

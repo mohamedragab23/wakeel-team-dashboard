@@ -14,6 +14,7 @@ import {
   computeWalletFileBatchId,
   matchRiderIdExactly,
   pickNextEligibleCycle,
+  pickOpenEquipmentRequestForRider,
   runTalabatWalletReconcileBatch,
   talabatWalletExcelRow,
 } from '@/lib/equipmentDeductions/talabatWalletReconcile';
@@ -126,11 +127,12 @@ async function seedRequest(
   issue: EquipmentLiabilityIssue,
   amountMilli: number,
   cycleId: string,
-  inst = 1
+  inst = 1,
+  source: 'auto_equipment' | 'manual_v2' = 'auto_equipment'
 ) {
   return emitRequestObligation(store, {
     deductionId: `eq:${issue.equipmentIssueId}:inst:${inst}`,
-    source: 'auto_equipment',
+    source,
     riderCode: issue.riderCode,
     reason: 'معدات',
     originalCycleId: cycleId,
@@ -210,6 +212,15 @@ describe('Talabat wallet source mapping', () => {
 });
 
 describe('Talabat wallet reconcile batch', () => {
+  it('prefers the manual request over a historical automatic request in the same cycle', async () => {
+    const issue = makeIssue({ equipmentIssueId: 'E-LEGACY' });
+    const store = createMemoryObligationLedgerStore();
+    await seedRequest(store, issue, 30000, 'C2', 1, 'auto_equipment');
+    await seedRequest(store, issue, 20000, 'C2', 2, 'manual_v2');
+    const entries = await listPersistedObligations(store);
+    const selected = pickOpenEquipmentRequestForRider(entries.map((r) => r.obligation), issue.riderCode, 'C2');
+    assert.equal(selected?.source, 'manual_v2');
+  });
   const c1 = cycle({ cycleId: 'C1', cycleNumber: 1, startDate: '2026-08-01', endDate: '2026-08-07' });
   const c2 = cycle({ cycleId: 'C2', cycleNumber: 2, startDate: '2026-08-08', endDate: '2026-08-14' });
   const c3 = cycle({ cycleId: 'C3', cycleNumber: 3, startDate: '2026-08-15', endDate: '2026-08-21' });
@@ -235,10 +246,7 @@ describe('Talabat wallet reconcile batch', () => {
     assert.equal(result.applied[0].actualWalletDeductionMilli, 30000);
     assert.equal(result.applied[0].newOutstandingMilli, 20000);
     assert.equal(liability.getIssue('OPENING:4802535').outstandingMilli, 20000);
-    const next = result.nextCyclePrep.find((n) => n.equipmentIssueId === 'OPENING:4802535');
-    assert.ok(next);
-    assert.equal(next!.nextExpectedMilli, 20000);
-    assert.equal(next!.outcome, 'created');
+    assert.equal(result.nextCyclePrep.length, 0);
   });
 
   it('Requested 300 / Applied 200 → outstanding decreases by 200 only', async () => {
@@ -274,9 +282,7 @@ describe('Talabat wallet reconcile batch', () => {
       deps
     );
     assert.equal(result.applied[0].newOutstandingMilli, 35000);
-    const rem = result.nextCyclePrep.find((n) => n.reason === 'open_remainder_queued');
-    assert.ok(rem);
-    assert.equal(rem!.nextExpectedMilli, 15000);
+    assert.equal(result.nextCyclePrep.length, 0);
   });
 
   it('Requested 300 / Applied 0 → outstanding unchanged', async () => {
@@ -478,8 +484,13 @@ describe('Talabat wallet reconcile batch', () => {
     assert.equal(r1.applied[0].newOutstandingMilli, 20000);
     issue = liability.getIssue('OPENING:4802535-MC');
 
-    // Next cycle request was auto-created
-    const nextReq = (await listPersistedObligations(store)).find(
+    // No next-cycle request is created until the supervisor submits it.
+    let nextReq = (await listPersistedObligations(store)).find(
+      (p) => p.obligation.installmentNumber === 2
+    );
+    assert.equal(nextReq, undefined);
+    await seedRequest(store, issue, 20000, 'C3', 2, 'manual_v2');
+    nextReq = (await listPersistedObligations(store)).find(
       (p) => p.obligation.installmentNumber === 2
     );
     assert.ok(nextReq);

@@ -1,3 +1,5 @@
+import { installmentLadder } from './equipmentV2/pricing';
+
 /**
  * SRS-014 — integer-safe money (milliemes).
  * 1 EGP = 100 milliemes. Never use floating-point for financial math.
@@ -44,10 +46,13 @@ export function originalLiabilityMilliemes(security: SecurityInquiryPayment): nu
 
 /**
  * Split liability into per-cycle installments capped at 300 EGP each.
- * Examples: 90000 → [30000,30000,30000]; 80000 → [30000,30000,20000]; 50000 → [30000,20000].
+ * Examples: 90000 → [30000,30000,30000]; 80000 → [26700,26700,26600]; 50000 → [30000,20000].
  */
 export function splitInstallmentsMilliemes(totalMilli: number, maxParts = 6): number[] {
   const total = Math.max(0, Math.trunc(totalMilli));
+  if (total === LIABILITY_AFTER_SECURITY_PAID_MILLI || total === FULL_LIABILITY_MILLI) {
+    return installmentLadder(total).slice(0, Math.max(1, Math.trunc(maxParts)));
+  }
   if (total === 0) return [];
   const out: number[] = [];
   let remaining = total;

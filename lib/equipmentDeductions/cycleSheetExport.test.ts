@@ -6,6 +6,7 @@ import {
 import {
   manualSyntheticCycleId,
   rowBelongsToCycle,
+  buildCycleDeductionExport,
 } from '@/lib/equipmentDeductions/cycleSheetExport';
 import type { PayoutCycle } from '@/lib/payoutCycles/types';
 
@@ -40,6 +41,19 @@ function row(partial: Record<string, string>): unknown[] {
 }
 
 describe('cycle sheet export matching', () => {
+  it('exports only recorded requests, including manual equipment, without inventing installments', () => {
+    const c = cycle();
+    const result = buildCycleDeductionExport(c, [[],
+      row({ كود_المندوب: '1', currentCycleId: 'uuid-c2', السبب: 'معدات', source: 'manual_v2', قيمة_الاستقطاع: '100' }),
+      row({ كود_المندوب: '2', currentCycleId: 'uuid-c2', السبب: 'سلفة', source: 'manual_v2', قيمة_الاستقطاع: '50' }),
+      row({ كود_المندوب: '3', currentCycleId: 'uuid-c2', السبب: 'معدات', source: 'auto_equipment', قيمة_الاستقطاع: '80' }),
+    ]);
+    assert.equal(result.total, 2);
+    assert.equal(result.equipment, 1);
+    assert.equal(result.filledFromLiabilities, 0);
+    assert.equal(result.excludedAutomaticEquipment, 1);
+    assert.deepEqual(result.rows.map((r) => r.كود_المندوب), ['1', '2']);
+  });
   it('matches payout UUID and synthetic manual cycle id', () => {
     const c = cycle();
     assert.equal(

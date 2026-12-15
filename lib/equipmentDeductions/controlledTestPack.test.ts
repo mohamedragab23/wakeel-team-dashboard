@@ -27,9 +27,9 @@ describe('4D.5.4.4 controlled one-rider read-only test pack', () => {
     assert.equal(isSrs014FinancialApplyEnabled(), false);
     const report = buildCanonicalControlledTestPack();
     assert.equal(report.match.result, 'PASS');
-    assert.equal(report.payroll.expectedDeductionMilli, 26667);
-    assert.equal(report.payroll.actualDeductionMilli, 26667);
-    assert.equal(report.payroll.allocatedMilli, 26667);
+    assert.equal(report.payroll.expectedDeductionMilli, 26700);
+    assert.equal(report.payroll.actualDeductionMilli, 26700);
+    assert.equal(report.payroll.allocatedMilli, 26700);
     assert.equal(report.liability.originalMilli, 80000);
     assert.equal(report.eligibility.firstEligibleCycleId, '2026-08-C2');
     assert.equal(report.cycle.cycleId, '2026-08-C2');
@@ -46,7 +46,7 @@ describe('4D.5.4.4 controlled one-rider read-only test pack', () => {
   it('MATCH = FAIL when Actual diverges (still zero mutations)', () => {
     const report = buildCanonicalControlledTestPack({ actualDeductionMilli: 10000 });
     assert.equal(report.match.result, 'FAIL');
-    assert.equal(report.payroll.expectedDeductionMilli, 26667);
+    assert.equal(report.payroll.expectedDeductionMilli, 26700);
     assert.equal(report.payroll.actualDeductionMilli, 10000);
     assert.equal(report.payroll.allocatedMilli, 10000);
     assert.equal(report.financialMutation, false);
@@ -67,6 +67,6 @@ describe('4D.5.4.4 controlled one-rider read-only test pack', () => {
   it('formatted report includes MATCH line', () => {
     const text = formatControlledTestPackReport(buildCanonicalControlledTestPack());
     assert.ok(text.includes('MATCH = PASS'));
-    assert.ok(text.includes('Expected=26667'));
+    assert.ok(text.includes('Expected=26700'));
   });
 });

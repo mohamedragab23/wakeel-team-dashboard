@@ -22,10 +22,10 @@ import {
   type ExpectedDeductionsReport,
   type InstallmentSchedule,
   type PayoutCycleRef,
+  type VerifiedEquipmentActual,
 } from './installments';
 import {
   buildDeductionsSheet,
-  expectedDeductionLineToSheetLine,
   type DeductionsSheet,
   type SupervisorSheetLine,
 } from './deductionsSheet';
@@ -44,6 +44,7 @@ export type DryRunInput = {
   supervisorLines: SupervisorSheetLine[];
   /** All V2 declarations (the review uses the effective final one per rider). */
   declarations: readonly SupervisorDeclaration[];
+  actuals?: readonly VerifiedEquipmentActual[];
 };
 
 export type DryRunResult = {
@@ -66,16 +67,17 @@ export function buildDryRunSheet(input: DryRunInput, nowIso: string = new Date()
   for (const liability of liabilities) {
     if (computeRemaining(liability) <= 0) continue;
     if (!liability.activationDateIso) continue; // -> needsReview via computeExpectedDeductions
-    const schedule = buildInstallmentSchedule(liability, liability.activationDateIso, cycles);
-    if (schedule) schedules.set(liability.liabilityId, schedule);
+    try {
+      const schedule = buildInstallmentSchedule(liability, liability.activationDateIso, cycles);
+      if (schedule) schedules.set(liability.liabilityId, schedule);
+    } catch {
+      // A malformed record belongs in needsReview, not a failed entire cycle.
+    }
   }
-  const equipmentReport = computeExpectedDeductions(liabilities, schedules, cycleId);
-  const equipmentLines = equipmentReport.lines.map((line) => {
-    const schedule = schedules.get(line.liabilityId);
-    const inst = schedule?.installments.find((s) => s.cycleId === cycleId);
-    return expectedDeductionLineToSheetLine(line, inst?.installmentIndex ?? 0);
-  });
-  const sheet = buildDeductionsSheet({ cycleId, equipmentLines, supervisorLines });
+  const equipmentReport = computeExpectedDeductions(liabilities, schedules, cycleId, cycles, input.actuals);
+  // The schedule remains an informational report only. Equipment appears in
+  // the export exclusively when a supervisor entered it for this cycle.
+  const sheet = buildDeductionsSheet({ cycleId, equipmentLines: [], supervisorLines });
   const declarationReviews = reviewDeductionsForCycle({
     declarations,
     liabilities,

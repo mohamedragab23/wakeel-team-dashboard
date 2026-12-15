@@ -4,6 +4,7 @@
 import {
   appendToSheet,
   getSheetData,
+  getSheetDataOrThrow,
   updateSheetRow,
   deleteSheetRow,
   ensureSheetExists,
@@ -849,67 +850,74 @@ function normCode(v: unknown): string {
     .toLowerCase();
 }
 
+export function selectResetCandidates(candidates: unknown[][], matches: (owner: unknown) => boolean) {
+  const protectedIds = new Set<string>();
+  const candidateRows: number[] = [];
+  for (const [index, row] of candidates.entries()) {
+    if (isCandidateHeaderRow(row)) continue;
+    const candidate = rowToCandidate(row, index + 1);
+    if (!candidate) continue;
+    if (candidate.workedBefore === 'نعم' || candidate.riderCode || candidate.activationDate || candidate.activationConfirmed === 'مؤكد' ||
+        candidate.activationStatus === 'مفعل - تم القبول') {
+      protectedIds.add(candidate.id);
+    } else if (matches(candidate.createdBy)) {
+      candidateRows.push(index);
+    }
+  }
+  return { candidateRows, protectedIds };
+}
+
 export async function resetRecruitmentManagerData(options: {
-  managerCode?: string;
-  clearAll?: boolean;
-}): Promise<{
-  candidatesDeleted: number;
-  outreachDeleted: number;
-  activityDeleted: number;
-  notificationsDeleted: number;
-}> {
-  const clearAll = Boolean(options.clearAll);
+  managerCode: string;
+  clearAll: boolean;
+  actorCode: string;
+  actorName: string;
+}) {
   const code = normCode(options.managerCode);
-  if (!clearAll && !code) throw new Error('كود مسؤول التعيينات مطلوب');
-
-  let candidatesDeleted = 0;
-  let outreachDeleted = 0;
-  let activityDeleted = 0;
-  let notificationsDeleted = 0;
-
-  const candidates = await loadAllCandidates(false);
-  const candidateRows = candidates
-    .filter((c) => clearAll || normCode(c.createdBy) === code)
-    .filter((c) => !!c.sheetRow)
-    .map((c) => c.sheetRow as number)
-    .sort((a, b) => b - a);
-  for (const row of candidateRows) {
-    const ok = await deleteSheetRow(SHEET_CANDIDATES, row);
-    if (ok) candidatesDeleted++;
-  }
-
-  const leads = await listOutreachLeads();
-  const outreachRows = leads
-    .filter((l) => clearAll || normCode(l.createdBy) === code)
-    .filter((l) => !!l.sheetRow)
-    .map((l) => l.sheetRow as number)
-    .sort((a, b) => b - a);
-  for (const row of outreachRows) {
-    const ok = await deleteSheetRow(SHEET_OUTREACH_LEADS, row);
-    if (ok) outreachDeleted++;
-  }
-
-  const activity = await getSheetData(SHEET_ACTIVITY_LOG, false);
-  for (let i = activity.length - 1; i >= 1; i--) {
-    const row = activity[i] || [];
-    const changedBy = normCode(row[4]);
-    if (clearAll || changedBy === code) {
-      const ok = await deleteSheetRow(SHEET_ACTIVITY_LOG, i + 1);
-      if (ok) activityDeleted++;
-    }
-  }
-
-  const notifications = await getSheetData(SHEET_NOTIFICATIONS, false);
-  for (let i = notifications.length - 1; i >= 1; i--) {
-    const row = notifications[i] || [];
-    const targetUserCode = normCode(row[2]);
-    if (clearAll || targetUserCode === code) {
-      const ok = await deleteSheetRow(SHEET_NOTIFICATIONS, i + 1);
-      if (ok) notificationsDeleted++;
-    }
-  }
-
-  return { candidatesDeleted, outreachDeleted, activityDeleted, notificationsDeleted };
+  if (!options.clearAll && !code) throw new Error('كود مسؤول التعيينات مطلوب');
+  const matches = (owner: unknown) => options.clearAll || normCode(String(owner ?? '')) === code;
+  const names = [SHEET_CANDIDATES, SHEET_OUTREACH_LEADS, SHEET_ACTIVITY_LOG, SHEET_NOTIFICATIONS];
+  const [candidates, leads, activity, notifications] = await Promise.all(
+    names.map(name => getSheetDataOrThrow(name, false, name === SHEET_CANDIDATES ? CANDIDATES_SHEET_RANGE : undefined))
+  );
+  const { candidateRows, protectedIds } = selectResetCandidates(candidates, matches);
+  const selections = [
+    candidateRows,
+    leads.flatMap((row, i) => {
+      if (String(row[0]).toLowerCase() === 'id') return [];
+      const lead = rowToOutreachLead(row, i + 1);
+      return lead && matches(lead.createdBy) ? [i] : [];
+    }),
+    activity.flatMap((row, i) => i && matches(row[4]) && !protectedIds.has(String(row[0])) ? [i] : []),
+    notifications.flatMap((row, i) => i && matches(row[2]) ? [i] : []),
+  ];
+  const result = {
+    candidatesDeleted: candidateRows.length, outreachDeleted: selections[1].length,
+    activityDeleted: selections[2].length, notificationsDeleted: selections[3].length,
+  };
+  const { AUDIT_LOG_SHEET_NAME, AUDIT_LOG_HEADERS } = await import('@/lib/auditLog');
+  await ensureSheetExists(AUDIT_LOG_SHEET_NAME, AUDIT_LOG_HEADERS);
+  const { getMainSpreadsheetId, getSheetsClientFor } = await import('@/lib/googleSheetsAuth');
+  const sheets = await getSheetsClientFor('main');
+  const spreadsheetId = getMainSpreadsheetId();
+  const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties(sheetId,title)' });
+  const sheetIdFor = (name: string) => {
+    const id = meta.data.sheets?.find((sheet: { properties?: { title?: string } }) => sheet.properties?.title === name)?.properties?.sheetId;
+    if (id == null) throw new Error('تعذر تحديد ورقة البيانات');
+    return id;
+  };
+  const deletes = selections.flatMap((indices, n) => indices.reverse().map(index => ({
+    deleteDimension: { range: { sheetId: sheetIdFor(names[n]), dimension: 'ROWS', startIndex: index, endIndex: index + 1 } },
+  })));
+  const audit = [crypto.randomUUID(), 'recruitment', 'reset', 'manager', options.clearAll ? '*' : code,
+    options.actorCode, options.actorName, '', JSON.stringify(result), new Date().toISOString()];
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [
+    ...deletes, { appendCells: { sheetId: sheetIdFor(AUDIT_LOG_SHEET_NAME), fields: 'userEnteredValue',
+      rows: [{ values: audit.map(stringValue => ({ userEnteredValue: { stringValue } })) }] } },
+  ] } });
+  const { invalidateAfterSheetWrite } = await import('@/lib/cacheInvalidation');
+  await Promise.all([...names, AUDIT_LOG_SHEET_NAME].map(name => invalidateAfterSheetWrite(name)));
+  return result;
 }
 
 export async function ensureAllRecruitmentSheets(): Promise<string[]> {

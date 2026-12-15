@@ -1,3 +1,4 @@
+import { requireManagerOrAdmin } from '@/lib/recruitmentV2/managerAccess';
 /**
  * Recruitment V2 — manager contact recording API (Phase 2).
  *
@@ -19,9 +20,6 @@
  * Role: recruitment_manager (scoped) or admin.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { extractBearerToken } from '@/lib/requestAuth';
-import { verifyToken } from '@/lib/auth';
-import { assertRecruitmentApiAccess } from '@/lib/recruitment/recruitmentAuth';
 import {
   eventsForCandidate,
   recordManagerContact,
@@ -29,6 +27,9 @@ import {
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import { filterContactRows } from '@/lib/recruitmentV2/contactList';
 import { findLinkedReactivation } from '@/lib/recruitmentV2/reactivationRouting';
+import { getSheetData } from '@/lib/googleSheets';
+import { ADMIN_SHEET_TAB_CANDIDATES, parseAdminsSheetDataMatrix } from '@/lib/adminsSheetParser';
+import { isAdvertisingGirlPermissions } from '@/lib/recruitmentV2/roles';
 import {
   CANDIDATE_V2_COLS,
   getRecruitmentV2Store,
@@ -38,23 +39,7 @@ export const dynamic = 'force-dynamic';
 
 type Decoded = { role?: string; code?: string; name?: string; dataZone?: string };
 
-async function requireManagerOrAdmin(request: NextRequest): Promise<
-  | { ok: true; decoded: Decoded }
-  | { ok: false; response: NextResponse }
-> {
-  const token = extractBearerToken(request);
-  if (!token) {
-    return { ok: false, response: NextResponse.json({ success: false, error: 'غير مصرح' }, { status: 401 }) };
-  }
-  const decoded = verifyToken(token) as Decoded | null;
-  const denied = await assertRecruitmentApiAccess(decoded);
-  if (denied) return { ok: false, response: denied };
-  const role = decoded?.role ?? '';
-  if (role !== 'admin' && role !== 'recruitment_manager') {
-    return { ok: false, response: NextResponse.json({ success: false, error: 'مسئول التعيينات أو الأدمن فقط' }, { status: 403 }) };
-  }
-  return { ok: true, decoded: decoded as Decoded };
-}
+
 
 const PHONE_COL = 2;
 const GOVERNORATE_COL = 24;
@@ -85,6 +70,27 @@ export async function GET(request: NextRequest) {
     // governorate-scoped for managers — office-entered candidates
     // (empty sourceGirl) are included, archived rows are not.
     const mine = filterContactRows(rows, { isManager, governorate: gov });
+    // Resolve identity on the server; never accept the submitting girl's name from the client.
+    const girlNames = new Map<string, string>();
+    for (const tab of ADMIN_SHEET_TAB_CANDIDATES) {
+      const adminRows = await getSheetData(tab, false, `${tab}!A:ZZ`);
+      if (!adminRows.length) continue;
+      for (const user of parseAdminsSheetDataMatrix(adminRows).admins) {
+        if (isAdvertisingGirlPermissions(user.permissions) && user.code && user.name) {
+          girlNames.set(user.code.trim().toUpperCase(), user.name.trim());
+        }
+      }
+      break;
+    }
+    const girlTotals = new Map<string, { code: string; name: string; count: number }>();
+    for (const row of rows) {
+      const code = String(row[CANDIDATE_V2_COLS.sourceGirl] ?? '').trim();
+      if (!code || !String(row[0] ?? '').trim()) continue;
+      if (isManager && !canManagerAccessCandidate(gov, row[GOVERNORATE_COL])) continue;
+      const key = code.toUpperCase();
+      const previous = girlTotals.get(key);
+      girlTotals.set(key, { code, name: girlNames.get(key) || code, count: (previous?.count || 0) + 1 });
+    }
     // 2026-12-02 — reactivation routing: load the reactivation
     // records once (same governorate scoping as the reactivation GET)
     // so the lectures page can link each workedBefore candidate to
@@ -94,11 +100,13 @@ export async function GET(request: NextRequest) {
     const reactivations = isManager
       ? allReactivations.filter((r) => canManagerAccessCandidate(gov, r.governorate))
       : allReactivations;
+    // Read the shared events tab once, rather than once per candidate.
+    // A per-candidate Sheets read exhausts the per-user minute quota.
+    const allEvents = await store.listFunnelEvents();
     const out = [];
     for (const row of mine) {
       const candidateId = String(row[0] ?? '').trim();
-      const events = await store.listFunnelEvents(candidateId);
-      const contacts = eventsForCandidate(events, candidateId).filter((e) => e.type === 'manager_contact');
+      const contacts = eventsForCandidate(allEvents, candidateId).filter((e) => e.type === 'manager_contact');
       const last = contacts[contacts.length - 1];
       const linkedReactivation = findLinkedReactivation(
         {
@@ -113,6 +121,7 @@ export async function GET(request: NextRequest) {
         phone: String(row[PHONE_COL] ?? ''),
         governorate: String(row[GOVERNORATE_COL] ?? ''),
         sourceGirl: String(row[CANDIDATE_V2_COLS.sourceGirl] ?? ''),
+        sourceGirlName: girlNames.get(String(row[CANDIDATE_V2_COLS.sourceGirl] ?? '').trim().toUpperCase()) || '',
         adId: String(row[CANDIDATE_V2_COLS.sourceAdId] ?? ''),
         papersStatus: String(row[CANDIDATE_V2_COLS.papersStatus] ?? ''),
         appointmentStatus: String(row[CANDIDATE_V2_COLS.appointmentStatus] ?? ''),
@@ -151,7 +160,7 @@ export async function GET(request: NextRequest) {
       });
     }
     out.reverse();
-    return NextResponse.json({ success: true, data: out, governorate: gov || null });
+    return NextResponse.json({ success: true, data: out, governorate: gov || null, girlTotals: [...girlTotals.values()] });
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'حدث خطأ';
     return NextResponse.json({ success: false, error: msg }, { status: 500 });

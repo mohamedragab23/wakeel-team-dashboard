@@ -150,13 +150,13 @@ describe('Manual V2 — safety / nav source contracts', () => {
     assert.ok(!route.includes("source: 'ledger_native'"));
   });
 
-  it('supervisor Layout hides Excel deductions-upload and keeps manual + equipment status', () => {
+  it('supervisor Layout hides Excel deductions-upload and manual V2, keeps equipment status', () => {
     const layout = readFileSync(join(process.cwd(), 'components/Layout.tsx'), 'utf8');
     const supervisorBlock = layout.slice(
       layout.indexOf('// Supervisor menu'),
       layout.indexOf('const menuItems')
     );
-    assert.ok(supervisorBlock.includes('/manual-deductions'));
+    assert.ok(!supervisorBlock.includes('/manual-deductions'));
     assert.ok(supervisorBlock.includes('/supervisor/equipment-status'));
     assert.ok(!supervisorBlock.includes('/deductions-upload'));
   });

@@ -13,10 +13,10 @@ import {
   buildFreshDeclarationQueue,
 } from '@/lib/equipmentDeductions/exceptionQueues';
 import { listSupervisorEquipmentDeclarations } from '@/lib/equipmentDeductions/supervisorDeclarations';
-import { getSheetData } from '@/lib/googleSheets';
+import { getSheetDataOrThrow } from '@/lib/googleSheets';
 import { listIssues } from '@/lib/equipmentLiability/store';
 import { listPayoutCycles } from '@/lib/payoutCycles/store';
-import { getAllAssignedRiders } from '@/lib/dataService';
+import { getAssignedRidersForReview } from '@/lib/dataService';
 import { milliemesToEgp } from '@/lib/money';
 import { isSrs014FinancialApplyEnabled } from '@/lib/srs014Flags';
 
@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
     const ordered = [...cycles].sort((a, b) => a.startDate.localeCompare(b.startDate));
     const nonClosing = ordered.filter((c) => !c.isClosing);
     const target =
-      (cycleId && ordered.find((c) => c.cycleId === cycleId)) ||
+      cycleId ? ordered.find((c) => c.cycleId === cycleId) :
       nonClosing.find((c) => c.status === 'active') ||
       nonClosing.slice(-1)[0] ||
       null;
@@ -63,10 +63,10 @@ export async function GET(request: NextRequest) {
     const [liabilities, declarations, requestRows, actualRows, rosterRiders] =
       await Promise.all([
         listIssues({}),
-        listSupervisorEquipmentDeclarations({ cycleId: target.cycleId }).catch(() => []),
-        getSheetData('الاستقطاعات', false),
-        getSheetData('الاستقطاعات_الفعلية', false),
-        getAllAssignedRiders(false),
+        listSupervisorEquipmentDeclarations({ cycleId: target.cycleId }),
+        getSheetDataOrThrow('الاستقطاعات', false),
+        getSheetDataOrThrow('الاستقطاعات_الفعلية', false),
+        getAssignedRidersForReview(),
       ]);
 
     const roster = rosterRiders.map((r) => ({

@@ -1,3 +1,5 @@
+import { withSheetWriteLock } from '@/lib/upstashRest';
+import { planPerformanceAppend } from '@/lib/performanceDaySheet';
 /**
  * Upload API - Write-First Architecture
  * Processes Excel files and writes to Google Sheets FIRST
@@ -17,7 +19,7 @@ import {
 import { readExcelFromBuffer } from '@/lib/excelProcessorServer';
 import { processRidersExcel, processPerformanceExcel } from '@/lib/excelProcessor';
 import { bulkAddRiders, getAllRiders } from '@/lib/adminService';
-import { appendToSheet, getSheetData, updateSheetRow, ensureSheetExists } from '@/lib/googleSheets';
+import { appendToSheet, getSheetDataOrThrow, getSheetData, updateSheetRow, ensureSheetExists } from '@/lib/googleSheets';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -26,51 +28,6 @@ export const maxDuration = 60; // 60 seconds for large file processing
 function safeNum(v: any): number {
   const n = typeof v === 'number' ? v : parseFloat((v ?? '').toString().replace(/[, ]+/g, '').trim());
   return Number.isFinite(n) ? n : 0;
-}
-
-function toLocalIsoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function normalizeAnyDateToIso(v: any): string | null {
-  if (!v) return null;
-  if (v instanceof Date && Number.isFinite(v.getTime())) return toLocalIsoDate(v);
-  const s = String(v).trim();
-  if (!s) return null;
-  // Already ISO
-  const mIso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (mIso) return `${mIso[1]}-${mIso[2]}-${mIso[3]}`;
-  // M/D/YYYY or D/M/YYYY (best-effort)
-  const mSlash = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (mSlash) {
-    const a = parseInt(mSlash[1], 10);
-    const b = parseInt(mSlash[2], 10);
-    const y = parseInt(mSlash[3], 10);
-    // If first part > 12 assume D/M/YYYY else assume M/D/YYYY
-    const month = a > 12 ? b : a;
-    const day = a > 12 ? a : b;
-    const d = new Date(y, month - 1, day);
-    return Number.isFinite(d.getTime()) ? toLocalIsoDate(d) : null;
-  }
-  const d = new Date(s);
-  return Number.isFinite(d.getTime()) ? toLocalIsoDate(d) : null;
-}
-
-async function performanceDateExists(dateIso: string): Promise<boolean> {
-  try {
-    const sheet = await getSheetData('البيانات اليومية', false);
-    for (let i = 1; i < sheet.length; i++) {
-      const row = sheet[i] || [];
-      const iso = normalizeAnyDateToIso(row[0]);
-      if (iso === dateIso) return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 async function syncTerminationDebtsFromPerformanceRows(performanceRows: any[][]) {
@@ -327,24 +284,6 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // Prevent duplicate upload for the same day (check only on first chunk / single upload)
-      const dateIso = (processed.data[0]?.date ?? '').toString().trim();
-      const isFirstChunk = chunkIndex === undefined || chunkIndex === 0;
-      if (isFirstChunk && dateIso) {
-        const exists = await performanceDateExists(dateIso);
-        if (exists) {
-          return NextResponse.json(
-            {
-              success: false,
-              error: `تم رفع ملف الأداء لهذا التاريخ مسبقاً (${dateIso}). احذف أداء هذا اليوم أولاً ثم أعد الرفع.`,
-              code: 'PERFORMANCE_DATE_ALREADY_UPLOADED',
-              date: dateIso,
-            },
-            { status: 409 }
-          );
-        }
-      }
-
       // Step 2: Write to Google Sheets FIRST
       // Use processed date (already forced to admin-selected date if provided)
       const performanceData = processed.data.map((p) => {
@@ -373,7 +312,15 @@ export async function POST(request: NextRequest) {
       const uploadedDates = new Set(scopedPerformanceData.map((row) => row[0]));
       console.log(`[Upload] Writing ${scopedPerformanceData.length} rows to Google Sheets. Dates: ${Array.from(uploadedDates).slice(0, 5).join(', ')}${uploadedDates.size > 5 ? '...' : ''}`);
 
-      await appendToSheet('البيانات اليومية', scopedPerformanceData);
+      const conflict = await withSheetWriteLock('performance-upload', async () => {
+        const existing = await getSheetDataOrThrow('البيانات اليومية', false, 'البيانات اليومية!A:I');
+        const plan = planPerformanceAppend(existing.slice(1), scopedPerformanceData, !chunkIndex);
+        if ('error' in plan) return plan.error;
+        const pending = plan.rows;
+        await appendToSheet('البيانات اليومية', pending, false, true);
+        return null;
+      });
+      if (conflict) return NextResponse.json({ success: false, error: conflict, code: 'PERFORMANCE_DATE_ALREADY_UPLOADED' }, { status: 409 });
 
       // Sync "المديونية" into طلبات_الإقالة
       try {

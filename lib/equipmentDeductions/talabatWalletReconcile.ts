@@ -149,6 +149,11 @@ export function pickOpenEquipmentRequestForRider(
         const bC = b.currentCycleId === cycleId ? 0 : 1;
         if (aC !== bC) return aC - bC;
       }
+      // A manually entered request replaces an excluded automatic request in
+      // the same cycle; prefer it for reconciliation while retaining history.
+      const aAuto = a.source === 'auto_equipment' ? 1 : 0;
+      const bAuto = b.source === 'auto_equipment' ? 1 : 0;
+      if (aAuto !== bAuto) return aAuto - bAuto;
       return String(a.obligationAgeKey).localeCompare(String(b.obligationAgeKey));
     });
   return open[0] || null;
@@ -446,21 +451,8 @@ export async function runTalabatWalletReconcileBatch(
   }
 
   // Refresh open liabilities after Actuals
-  const refreshed = await deps.listOpenLiabilities();
-  const stillOpen = refreshed.filter(
-    (i) => i.status === 'open' && i.outstandingMilli > 0
-  );
-
-  let nextCyclePrep: NextCyclePrepLine[] = [];
-  if (deps.nextCycle) {
-    nextCyclePrep = await prepareNextCycleEquipmentRequests({
-      openIssues: stillOpen,
-      nextCycle: deps.nextCycle,
-      allCycles: deps.allCycles,
-      store: deps.obligationStore,
-      actor: deps.actor,
-    });
-  }
+  const nextCyclePrep: NextCyclePrepLine[] = [];
+  // The supervisor creates any next-cycle equipment request manually.
 
   // Mark settled riders for report
   for (const line of applied) {

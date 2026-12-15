@@ -19,6 +19,9 @@ import { assertAdminApiAccess } from '@/lib/adminApiAccess';
 import { EquipmentV2Error } from '@/lib/equipmentV2/pricing';
 import { buildLiabilityView } from '@/lib/equipmentV2/liabilityView';
 import type { AuditEntry } from '@/lib/equipmentV2/auditLog';
+import { listAllAllocations } from '@/lib/equipmentV2/postgresAllocationStore';
+import { getTicketingSql } from '@/lib/ticketing/db/client';
+import { approvedLiabilityView } from '@/lib/equipmentV2/approvedLiabilityView';
 import {
   getV2Store,
   readLegacyLiabilityRows,
@@ -52,6 +55,8 @@ export async function GET(request: NextRequest) {
       const store = getV2Store();
       v2Liabilities = await store.listLiabilities();
       auditEntries = await store.listAuditEntries();
+      const allocations = await listAllAllocations(getTicketingSql());
+      v2Liabilities = v2Liabilities.map((liability) => approvedLiabilityView(liability,allocations.map((item)=>item.approval)));
     } catch (e) {
       if (e instanceof EquipmentV2Error && e.message.includes('EQUIPMENT_V2_SPREADSHEET_ID')) {
         v2Configured = false;

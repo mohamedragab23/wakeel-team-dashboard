@@ -210,26 +210,12 @@ export function aggregateTalabatFromDailySeries(
   // This ensures we only calculate averages based on days with actual data
   const operationalDays = dailySeries.filter((d) => d.scheduledRiders > 0 || d.hours > 0);
   
-  // CRITICAL: Use operational days for averages, not all calendar days
-  const activeRiders = operationalDays.length > 0 
-    ? avg(operationalDays.map((d) => d.activeRiders))
-    : 0;
-  
-  const noShowRiders = operationalDays.length > 0
-    ? avg(operationalDays.map((d) => d.noShowRiders))
-    : 0;
-  
-  // FIXED: Average hours using only uploaded days (operational days)
-  // Previously: avg(dailySeries.map((d) => d.hours)) ❌
-  // Now: avg(operationalDays.map((d) => d.hours)) ✅
-  const actualHours = operationalDays.length > 0
-    ? avg(operationalDays.map((d) => d.hours))
-    : 0;
-  
-  const targetHours = operationalDays.length > 0
-    ? avg(operationalDays.map((d) => d.targetHours))
-    : 0;
-  
+  // The calendar KPI includes uncovered days. Keep the coverage visible separately.
+  const activeRiders = dailySeries.length ? avg(dailySeries.map(d => d.activeRiders)) : 0;
+  const noShowRiders = operationalDays.length ? avg(operationalDays.map(d => d.noShowRiders)) : 0;
+  const actualHours = dailySeries.length ? avg(dailySeries.map(d => d.hours)) : 0;
+  const targetHours = dailySeries.length ? avg(dailySeries.map(d => d.targetHours)) : 0;
+
   const avgHoursPerActiveRider = activeRiders > 0 ? round2(actualHours / activeRiders) : 0;
   const utilizationPercent = pct(activeRiders, headcount);
   const achievementPercent = pct(actualHours, targetHours);
@@ -360,9 +346,9 @@ export function buildTalabatAuditTraces(
       numerator: round2(
         metrics.dailySeries.reduce((s, d) => s + d.activeRiders, 0)
       ),
-      numeratorLabel: `مجموع النشطين اليومي (${metrics.calendarDays} يوم)`,
-      denominator: metrics.calendarDays,
-      denominatorLabel: 'أيام التقويم في الفترة',
+      numeratorLabel: `مجموع النشطين اليومي (${metrics.operationalDays} يوم تشغيل)`,
+      denominator: metrics.operationalDays,
+      denominatorLabel: 'أيام التشغيل في الفترة',
       rawDataSource: RAW_SOURCE,
       recordsRead,
       result: metrics.activeRiders,
@@ -389,9 +375,9 @@ export function buildTalabatAuditTraces(
       kpi: 'متوسط الساعات الفعلية يومياً',
       formula: 'AVG(SUM(hours) ON DAY)',
       numerator: round2(metrics.dailySeries.reduce((s, d) => s + d.hours, 0)),
-      numeratorLabel: `مجموع الساعات اليومية (${metrics.calendarDays} يوم)`,
-      denominator: metrics.calendarDays,
-      denominatorLabel: 'أيام التقويم في الفترة',
+      numeratorLabel: `مجموع الساعات اليومية (${metrics.operationalDays} يوم تشغيل)`,
+      denominator: metrics.operationalDays,
+      denominatorLabel: 'أيام التشغيل في الفترة',
       rawDataSource: RAW_SOURCE,
       recordsRead,
       result: metrics.actualHours,
@@ -400,10 +386,10 @@ export function buildTalabatAuditTraces(
     {
       kpi: 'متوسط الهدف اليومي',
       formula: 'AVG(SUM(supervisor.target) per day) OR baseline 1500',
-      numerator: round2(metrics.dailySeries.reduce((s, d) => s + d.targetHours, 0)),
-      numeratorLabel: `مجموع الأهداف اليومية (${metrics.calendarDays} يوم)`,
-      denominator: metrics.calendarDays,
-      denominatorLabel: 'أيام التقويم في الفترة',
+      numerator: round2(metrics.dailySeries.filter(d => d.scheduledRiders > 0 || d.hours > 0).reduce((s, d) => s + d.targetHours, 0)),
+      numeratorLabel: `مجموع الأهداف اليومية (${metrics.operationalDays} يوم تشغيل)`,
+      denominator: metrics.operationalDays,
+      denominatorLabel: 'أيام التشغيل في الفترة',
       rawDataSource: 'المشرفين — التارجت اليومي',
       recordsRead,
       result: metrics.targetHours,

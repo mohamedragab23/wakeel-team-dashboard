@@ -2,6 +2,7 @@
 const { withSentryConfig } = require('@sentry/nextjs');
 
 const nextConfig = {
+  output: 'standalone',
   reactStrictMode: true,
   compress: true,
   poweredByHeader: false,
@@ -13,10 +14,9 @@ const nextConfig = {
   },
 
   experimental: {
-    // Avoid duplicating large server SDK dependency graphs during builds.
-    serverComponentsExternalPackages: ['googleapis', 'postgres', 'imapflow', '@resvg/resvg-js'],
-    webpackBuildWorker: true,
     cpus: 1,
+    webpackBuildWorker: true,
+    serverComponentsExternalPackages: ['googleapis', 'postgres', 'imapflow', '@resvg/resvg-js'],
     optimizePackageImports: ['@tanstack/react-query', 'recharts'],
     instrumentationHook: true,
     serverActions: {

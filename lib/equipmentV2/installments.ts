@@ -191,6 +191,16 @@ export type ExpectedDeductionsReport = {
   needsReview: { riderCode: string; liabilityId: string; reason: string }[];
 };
 
+/** Equipment-specific Talabat reconciliation, not a requested deduction. */
+export type VerifiedEquipmentActual = {
+  evidenceId: string;
+  liabilityId: string;
+  riderCode: string;
+  cycleId: string;
+  actualPiasters: number;
+  actualDate: string;
+};
+
 /**
  * Expected deductions file for one payout cycle.
  *
@@ -203,6 +213,8 @@ export function computeExpectedDeductions(
   liabilities: EquipmentLiability[],
   schedules: Map<string, InstallmentSchedule>,
   cycleId: string,
+  cycles?: readonly PayoutCycleRef[],
+  actuals: readonly VerifiedEquipmentActual[] = [],
 ): ExpectedDeductionsReport {
   const lines: ExpectedDeductionsLine[] = [];
   const needsReview: ExpectedDeductionsReport['needsReview'] = [];
@@ -216,6 +228,45 @@ export function computeExpectedDeductions(
         liabilityId: liability.liabilityId,
         reason: 'no installment schedule built for this liability',
       });
+      continue;
+    }
+    if (cycles) {
+      const ordered = [...cycles].sort((a, b) => a.startDate.localeCompare(b.startDate));
+      const currentIndex = ordered.findIndex((cycle) => cycle.cycleId === cycleId);
+      if (currentIndex < 0 || schedule.installments.some((part) => !ordered.some((cycle) => cycle.cycleId === part.cycleId))) {
+        needsReview.push({ riderCode: liability.riderCode, liabilityId: liability.liabilityId, reason: 'cannot place installment in payout cycle order' });
+        continue;
+      }
+      const firstIndex = ordered.findIndex((cycle) => cycle.cycleId === schedule.installments[0]?.cycleId);
+      if (firstIndex < 0) {
+        needsReview.push({ riderCode: liability.riderCode, liabilityId: liability.liabilityId, reason: 'installment schedule is empty' });
+        continue;
+      }
+      // Before the first eligible cycle nothing is due. Thereafter the
+      // cumulative scheduled amount, less recorded payments, carries over.
+      if (currentIndex < firstIndex) continue;
+      let verifiedPaid = 0;
+      let missingEvidence = false;
+      for (let index = firstIndex; index < currentIndex; index++) {
+        const matches = actuals.filter((item) => item.liabilityId === liability.liabilityId && item.riderCode === liability.riderCode && item.cycleId === ordered[index].cycleId);
+        if (matches.length !== 1 || !matches[0].evidenceId || !/^\d{4}-\d{2}-\d{2}$/.test(matches[0].actualDate) || matches[0].actualDate > ordered[currentIndex].endDate || !Number.isSafeInteger(matches[0].actualPiasters) || matches[0].actualPiasters < 0) {
+          missingEvidence = true;
+          break;
+        }
+        verifiedPaid += matches[0].actualPiasters;
+      }
+      if (missingEvidence || verifiedPaid + liability.cashPaidPiasters > liability.originalDebtPiasters || (liability.talabatDeductedPiasters !== 0 && liability.talabatDeductedPiasters !== verifiedPaid)) {
+        needsReview.push({ riderCode: liability.riderCode, liabilityId: liability.liabilityId, reason: 'prior-cycle equipment payment requires unambiguous verified Talabat evidence' });
+        continue;
+      }
+      const scheduled = schedule.installments.reduce((sum, part) => {
+        const index = ordered.findIndex((cycle) => cycle.cycleId === part.cycleId);
+        return index <= currentIndex ? sum + part.duePiasters : sum;
+      }, 0);
+      const paid = liability.cashPaidPiasters + verifiedPaid;
+      const verifiedRemaining = Math.max(0, liability.originalDebtPiasters - paid);
+      const due = Math.min(remaining, verifiedRemaining, Math.max(0, scheduled - paid));
+      if (due > 0) lines.push({ riderCode: liability.riderCode, liabilityId: liability.liabilityId, cycleId, duePiasters: due, remainingPiasters: remaining });
       continue;
     }
     const inst = schedule.installments.find((s) => s.cycleId === cycleId);

@@ -25,8 +25,8 @@ describe('equipment financial model — final brief', () => {
     assert.deepEqual(splitInstallmentsMilliemesCapped(90000), [30000, 30000, 30000]);
   });
 
-  it('800 => 300+300+200', () => {
-    assert.deepEqual(splitInstallmentsMilliemes(80000), [30000, 30000, 20000]);
+  it('800 => 267+267+266', () => {
+    assert.deepEqual(splitInstallmentsMilliemes(80000), [26700, 26700, 26600]);
   });
 
   it('carry: 300 req / 200 actual → 100 carry → next total 400', () => {

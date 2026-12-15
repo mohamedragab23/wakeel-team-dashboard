@@ -3,6 +3,7 @@
 import { getStoredUser } from '@/lib/clientSession';
 import { authFetch } from '@/lib/authFetch';
 import { useEffect, useMemo, useState } from 'react';
+import ShiftForecast from '@/components/ShiftForecast';
 import Layout from '@/components/Layout';
 import SupervisorTableSection from '@/components/SupervisorTableSection';
 import Card from '@/components/ui-v2/Card';
@@ -69,6 +70,7 @@ const SHIFT_BOOKED_KEYS = [
   'planned_start_time',
   'planned_end_time',
   'shift_hours',
+  'actual_hours',
 ] as const;
 
 const SHIFT_UNASSIGNED_KEYS = ['employee_id', 'employee_name', 'contract_name', 'city', 'supervisors'] as const;
@@ -84,6 +86,7 @@ const SHIFT_SUP_BOOKED_KEYS = [
   'planned_start_time',
   'planned_end_time',
   'shift_hours',
+  'actual_hours',
 ] as const;
 
 export default function ShiftsPage() {
@@ -93,6 +96,8 @@ export default function ShiftsPage() {
   const [rangeEnd, setRangeEnd] = useState('');
   const [pickedDates, setPickedDates] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [analyzedAt, setAnalyzedAt] = useState('');
+  const [analysisSource, setAnalysisSource] = useState<'rooster'|'upload'>('upload');
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [availableDates, setAvailableDates] = useState<string[]>([]);
@@ -107,6 +112,7 @@ export default function ShiftsPage() {
     assignedRowsByDate?: Record<string, any[]>;
     unassignedRowsByDate?: Record<string, any[]>;
     supervisorOptions?: string[];
+    reviewHoursByDate?: ShiftsReportsBundle['reviewHoursByDate'];
     supervisorSummaryByDate?: Record<string, any[]>;
   }>({});
 
@@ -115,6 +121,7 @@ export default function ShiftsPage() {
   const [zoneMap, setZoneMap] = useState<Array<{ code?: string; name: string; region: string }>>([]);
 
   // --- SRS-013 Phase 1: Automatic Shift Import (additive; manual upload above is untouched) ---
+  const [syncWarning,setSyncWarning] = useState(false);
   const [autoImportEnabled, setAutoImportEnabled] = useState(false);
   const [autoImportZones, setAutoImportZones] = useState<string[]>([]);
   const [autoImportMaxRangeDays, setAutoImportMaxRangeDays] = useState(31);
@@ -128,6 +135,7 @@ export default function ShiftsPage() {
       try {
         const res = await authFetch('/api/rooster/shifts/import');
         const j = await res.json();
+        if (!j?.success) setSyncWarning(true);
         if (j?.success) {
           setAutoImportEnabled(Boolean(j.enabled));
           const zones = Array.isArray(j.zones) ? j.zones : [];
@@ -136,8 +144,8 @@ export default function ShiftsPage() {
           if (typeof j.maxRangeDays === 'number') setAutoImportMaxRangeDays(j.maxRangeDays);
         }
       } catch {
-        // Feature-flag check failing/unavailable is not an error worth surfacing --
-        // the panel simply stays hidden, exactly like the flag being off.
+        setSyncWarning(true);
+
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,9 +166,9 @@ export default function ShiftsPage() {
       try {
         const res = await authFetch('/api/admin/supervisor-zone-map');
         const j = await res.json();
-        if (j.success) setZoneMap(Array.isArray(j.data) ? j.data : []);
+        if (j.success) setZoneMap(Array.isArray(j.data) ? j.data : []); else setSyncWarning(true);
       } catch {
-        /* ignore */
+        setSyncWarning(true);
       }
     })();
   }, [isAdmin]);
@@ -186,6 +194,7 @@ export default function ShiftsPage() {
   const displayMetrics = zoneFiltered?.metrics ?? metrics;
   const displayMetricsByDate = zoneFiltered?.metricsByDate ?? metricsByDate;
   const displayReports = zoneFiltered?.reports ?? reports;
+  const missingSupervisor = activeScope === 'all' ? [] : (reports.reviewHoursByDate?.[activeScope]?.rows || []).filter(r=>!r.supervisor.trim());
 
   useEffect(() => {
     if (!zoneFiltered) return;
@@ -213,10 +222,26 @@ export default function ShiftsPage() {
     if (activeScope !== 'all' && displayMetricsByDate?.[activeScope]) return displayMetricsByDate[activeScope];
     return displayMetrics;
   }, [activeScope, displayMetricsByDate, displayMetrics]);
+  const reviewBySupervisor = (day:string, supervisor:string) => {
+    const review=displayReports.reviewHoursByDate?.[day];
+    if(!review?.supported)return null;
+    const rows=review.rows.filter(r=>r.supervisor.trim()===supervisor.trim());
+    return {
+      booked:rows.filter(r=>r.sessions>0).length,
+      evaluated:rows.filter(r=>r.evaluated_sessions>0).length,
+      published:rows.filter(r=>r.published_sessions>0).length,
+      future:rows.filter(r=>r.future_sessions>0).length,
+      noShow:rows.filter(r=>r.no_show_sessions>0).length,
+      noShowShifts:rows.reduce((n,r)=>n+r.no_show_sessions,0),
+      actual:rows.reduce((n,r)=>n+r.actual_hours,0)
+    };
+  };
 
   /** Shared by both the manual-upload flow and the Phase-1 auto-import flow --
    *  both hit endpoints returning the identical `analyzeLegacyShifts()` shape. */
   const applyAnalyzedResult = (data: any, successMessage: string) => {
+    setAnalyzedAt(new Date().toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}));
+    setAnalysisSource(successMessage.includes('Rooster') ? 'rooster' : 'upload');
     setAvailableDates(Array.isArray(data.availableDates) ? data.availableDates : []);
     setDatesUsed(Array.isArray(data.datesUsed) ? data.datesUsed : []);
     setMetrics(data.metrics || {});
@@ -301,6 +326,7 @@ export default function ShiftsPage() {
 
   return (
     <Layout>
+      {syncWarning && isAdmin && <p role="alert">تعذر تحديث إعدادات استيراد الشفتات أو خريطة المناطق. أعد تحميل الصفحة.</p>}
       <div style={v2CssVars()} className="app-theme max-w-[1400px] mx-auto px-4 py-6 space-y-4">
         <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -349,6 +375,8 @@ export default function ShiftsPage() {
             {message.text}
           </div>
         ) : null}
+        {analyzedAt && <p className="text-xs text-[rgba(234,240,255,0.72)]">وقت التحليل: {analyzedAt} بتوقيت القاهرة. «لسه هيفتح» محسوبة وقت التحليل.{analysisSource==='rooster' && ' قد تتأخر بيانات الروستر حتى 5 دقائق بسبب التخزين المؤقت.'}</p>}
+        {isAdmin && missingSupervisor.length>0 && <p role="alert" className="text-sm text-amber-200">في كل المناطق المستوردة، يوجد {missingSupervisor.length} طيار لديه شفت بلا مشرف مسجل في شيت التوزيع؛ لا يدخل تحت أي مشرف. الأكواد: {missingSupervisor.slice(0,10).map(r=>r.employee_id).join('، ')}{missingSupervisor.length>10?' ...':''}</p>}
 
         {tab === 'upload' && autoImportEnabled && (
           <Card className="p-5 space-y-4 border border-[rgba(0,245,255,0.25)]">
@@ -360,6 +388,7 @@ export default function ShiftsPage() {
               </p>
             </div>
 
+            {activeScope !== 'all' && <ShiftForecast key={activeScope+String(zoneFilter)} review={displayReports.reviewHoursByDate?.[activeScope]} />}
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="block text-sm text-[#EAF0FF]">
                 الزون
@@ -576,7 +605,8 @@ export default function ShiftsPage() {
                 </Card>
 
                 {datesUsed.map((d) => {
-                  const allRows = displayReports.assignedRowsByDate?.[d] || [];
+                  const hoursByRider = new Map((displayReports.reviewHoursByDate?.[d]?.rows || []).map(r=>[r.employee_id,r]));
+                  const allRows = (displayReports.assignedRowsByDate?.[d] || []).map((r:any)=>({...r,shift_hours:hoursByRider.get(String(r.employee_id))?.booked_hours?.toFixed(2) ?? '—',actual_hours:hoursByRider.get(String(r.employee_id))?.actual_hours?.toFixed(2) ?? '—'}));
                   const rows = supervisorFilter
                     ? allRows.filter((r: any) => String(r?.supervisors || '').trim() === supervisorFilter)
                     : allRows;
@@ -597,7 +627,7 @@ export default function ShiftsPage() {
                       <table className="min-w-full text-sm">
                         <thead className="sticky top-0 bg-[rgba(15,18,28,0.98)]">
                           <tr className="text-[#EAF0FF]">
-                            {['employee_id', 'employee_name', 'city', 'contract_name', 'supervisors', 'planned_start_time', 'planned_end_time', 'shift_hours'].map((h) => (
+                            {['employee_id', 'employee_name', 'city', 'contract_name', 'supervisors', 'planned_start_time', 'planned_end_time', 'shift_hours', 'actual_hours'].map((h) => (
                               <th key={h} className="px-3 py-2 text-right border-b border-[rgba(255,255,255,0.1)] whitespace-nowrap">
                                 {h}
                               </th>
@@ -607,7 +637,7 @@ export default function ShiftsPage() {
                         <tbody>
                           {rows.map((r: any, i: number) => (
                             <tr key={i} className="border-b border-[rgba(255,255,255,0.06)] hover:bg-[rgba(0,245,255,0.05)]">
-                              {['employee_id', 'employee_name', 'city', 'contract_name', 'supervisors', 'planned_start_time', 'planned_end_time', 'shift_hours'].map((k) => (
+                              {['employee_id', 'employee_name', 'city', 'contract_name', 'supervisors', 'planned_start_time', 'planned_end_time', 'shift_hours', 'actual_hours'].map((k) => (
                                 <td key={k} className="px-3 py-2 text-[rgba(234,240,255,0.85)] whitespace-nowrap">
                                   {String(r?.[k] ?? '')}
                                 </td>
@@ -719,6 +749,7 @@ export default function ShiftsPage() {
                     <div className="px-4 py-3 border-b border-[rgba(255,255,255,0.08)] text-sm text-[#EAF0FF] font-medium">
                       ملخص حسب المشرف — {activeScope}
                     </div>
+                    <p className="px-4 text-sm">الأعمدة القديمة للحاجزين مبنية على يوم بداية الشفت. أعمدة الريفيو تحسب الجزء داخل اليوم، بما فيه شفت بدأ قبل منتصف الليل.</p>
                     <SupervisorTableSection
                       fileNameBase={`shifts-supervisor-summary-${safeFilePart(activeScope)}`}
                       sheetName="summary"
@@ -730,7 +761,14 @@ export default function ShiftsPage() {
                           الحاجزين: String(r.booked),
                           'غير الحاجزين': String(r.notBooked),
                           'نسبة الحاجزين': `${Number(r.pct || 0).toFixed(1)}%`,
-                          'إجمالي ساعات الحاجزين': Number(r.totalBookedHours || 0).toFixed(2) }))
+                          'إجمالي ساعات الحاجزين': Number(r.totalBookedHours || 0).toFixed(2),
+                          'حاجزون في اليوم': String(reviewBySupervisor(activeScope,String(r.supervisor))?.booked ?? '—'),
+                          'اشتغل Evaluated': String(reviewBySupervisor(activeScope,String(r.supervisor))?.evaluated ?? '—'),
+                          'Published': String(reviewBySupervisor(activeScope,String(r.supervisor))?.published ?? '—'),
+                          'لسه هيفتح': String(reviewBySupervisor(activeScope,String(r.supervisor))?.future ?? '—'),
+                          'غياب طيارين': String(reviewBySupervisor(activeScope,String(r.supervisor))?.noShow ?? '—'),
+                          'شفتات غياب': String(reviewBySupervisor(activeScope,String(r.supervisor))?.noShowShifts ?? '—'),
+                          'ساعات منفذة': reviewBySupervisor(activeScope,String(r.supervisor))?.actual.toFixed(2) ?? '—' }))
                       }
                       exportDisabled={
                         !(displayReports.supervisorSummaryByDate?.[activeScope]?.length)
@@ -741,7 +779,7 @@ export default function ShiftsPage() {
                       <table className="min-w-full text-sm">
                         <thead className="sticky top-0 bg-[rgba(15,18,28,0.98)]">
                           <tr className="text-[#EAF0FF]">
-                            {['المشرف', 'التاريخ', 'الإجمالي', 'الحاجزين', 'غير الحاجزين', 'نسبة الحاجزين', 'إجمالي ساعات الحاجزين'].map((h) => (
+                            {['المشرف', 'التاريخ', 'الإجمالي', 'الحاجزين ببداية اليوم', 'غير الحاجزين ببداية اليوم', 'نسبة الحاجزين', 'ساعات الحجز داخل اليوم', 'حاجزون داخل اليوم', 'اشتغل Evaluated', 'Published', 'لسه هيفتح', 'غياب طيارين', 'شفتات غياب', 'ساعات منفذة'].map((h) => (
                               <th key={h} className="px-3 py-2 text-right border-b border-[rgba(255,255,255,0.1)] whitespace-nowrap">
                                 {h}
                               </th>
@@ -758,6 +796,7 @@ export default function ShiftsPage() {
                               <td className="px-3 py-2 text-[rgba(234,240,255,0.85)]">{String(r.notBooked)}</td>
                               <td className="px-3 py-2 text-[rgba(234,240,255,0.85)]">{`${Number(r.pct || 0).toFixed(1)}%`}</td>
                               <td className="px-3 py-2 text-[rgba(234,240,255,0.85)]">{Number(r.totalBookedHours || 0).toFixed(2)}</td>
+                              {[reviewBySupervisor(activeScope,String(r.supervisor))?.booked,reviewBySupervisor(activeScope,String(r.supervisor))?.evaluated,reviewBySupervisor(activeScope,String(r.supervisor))?.published,reviewBySupervisor(activeScope,String(r.supervisor))?.future,reviewBySupervisor(activeScope,String(r.supervisor))?.noShow,reviewBySupervisor(activeScope,String(r.supervisor))?.noShowShifts,reviewBySupervisor(activeScope,String(r.supervisor))?.actual.toFixed(2)].map((v,j)=><td key={j} className="px-3 py-2">{v ?? '—'}</td>)}
                             </tr>
                           ))}
                         </tbody>
@@ -783,23 +822,33 @@ export default function ShiftsPage() {
                       if (!sup) return null;
                       const assignedAll = displayReports.assignedRowsByDate?.[activeScope] || [];
                       const unassignedAll = displayReports.unassignedRowsByDate?.[activeScope] || [];
-                      const assigned = assignedAll.filter((r: any) => String(r?.supervisors || '').trim() === sup);
+                      const supervisorHours = new Map((displayReports.reviewHoursByDate?.[activeScope]?.rows || []).map(r=>[r.employee_id,r]));
+                      const review = displayReports.reviewHoursByDate?.[activeScope];
+                      const supervisorReview = (review?.rows || []).filter(r=>r.supervisor.trim()===sup);
+                      const nameById = new Map([...assignedAll,...unassignedAll].map((r:any)=>[String(r.employee_id),String(r.employee_name || '')]));
+                      const assigned = assignedAll.filter((r: any) => String(r?.supervisors || '').trim() === sup).map((r:any)=>({...r,shift_hours:supervisorHours.get(String(r.employee_id))?.booked_hours?.toFixed(2) ?? '—',actual_hours:supervisorHours.get(String(r.employee_id))?.actual_hours?.toFixed(2) ?? '—'}));
                       const unassigned = unassignedAll.filter((r: any) => String(r?.supervisors || '').trim() === sup);
                       const total = assigned.length + unassigned.length;
                       const pct = total > 0 ? (assigned.length / total) * 100 : 0;
                       return (
                         <div className="space-y-4">
+                          {review?.supported ? <div className="rounded-lg border border-white/20 p-4 text-sm space-y-2">
+                            <p>حجز صالح {supervisorReview.filter(r=>r.sessions>0).length} طيار • اشتغل Evaluated {supervisorReview.filter(r=>r.evaluated_sessions>0).length} • لسه هيفتح {supervisorReview.filter(r=>r.future_sessions>0).length} • لديه Published لم يُقيَّم {supervisorReview.filter(r=>r.published_sessions>0).length}</p>
+                            <p>غياب No-Show {supervisorReview.filter(r=>r.no_show_sessions>0).length} طيار في {supervisorReview.reduce((n,r)=>n+r.no_show_sessions,0)} شفت • حجز {supervisorReview.reduce((n,r)=>n+r.booked_hours,0).toFixed(2)} ساعة • تنفيذ {supervisorReview.reduce((n,r)=>n+r.actual_hours,0).toFixed(2)} ساعة</p>
+                            <p>قد يظهر الطيار في أكثر من فئة عندما يكون لديه عدة شفتات. الشفت العابر لليوم محسوب بقدر الجزء داخل اليوم.</p>
+                            <div className="overflow-auto max-h-80"><table className="w-full text-right"><thead><tr>{['الكود','الطيار','حجز ساعة','تنفيذ ساعة','Evaluated','Published','No-Show'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{supervisorReview.map(r=><tr key={r.employee_id} className="border-t border-white/10">{[r.employee_id,nameById.get(r.employee_id)||'—',r.booked_hours.toFixed(2),r.actual_hours.toFixed(2),r.evaluated_sessions,r.published_sessions,r.no_show_sessions].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>
+                          </div> : <p role="alert">تفاصيل الريفيو غير متاحة لعدم اكتمال الأعمدة المطلوبة.</p>}
                           <div className="grid gap-3 sm:grid-cols-4">
                             <Card className="p-4">
                               <p className="text-xs text-[rgba(234,240,255,0.55)]">إجمالي الرايدرز</p>
                               <p className="text-2xl font-bold text-[#EAF0FF]">{total}</p>
                             </Card>
                             <Card className="p-4">
-                              <p className="text-xs text-[rgba(234,240,255,0.55)]">حاجز</p>
+                              <p className="text-xs text-[rgba(234,240,255,0.55)]">حاجز حسب يوم بداية الشفت</p>
                               <p className="text-2xl font-bold text-[#EAF0FF]">{assigned.length}</p>
                             </Card>
                             <Card className="p-4">
-                              <p className="text-xs text-[rgba(234,240,255,0.55)]">غير حاجز</p>
+                              <p className="text-xs text-[rgba(234,240,255,0.55)]">غير حاجز حسب يوم بداية الشفت</p>
                               <p className="text-2xl font-bold text-[#EAF0FF]">{unassigned.length}</p>
                             </Card>
                             <Card className="p-4">
@@ -811,7 +860,7 @@ export default function ShiftsPage() {
                           <div className="grid gap-4 lg:grid-cols-2">
                             <div className="overflow-hidden rounded-lg border border-[rgba(255,255,255,0.10)]">
                               <div className="px-3 py-2 text-sm text-[#EAF0FF] border-b border-[rgba(255,255,255,0.08)]">
-                                ✅ الرايدرز الحاجزين ({assigned.length})
+                                ✅ الرايدرز الحاجزين حسب يوم بداية الشفت ({assigned.length})
                               </div>
                               <SupervisorTableSection
                                 fileNameBase={`shifts-detail-${safeFilePart(activeScope)}-${safeFilePart(sup)}-booked`}
@@ -824,7 +873,7 @@ export default function ShiftsPage() {
                                 <table className="min-w-full text-sm">
                                   <thead className="sticky top-0 bg-[rgba(15,18,28,0.98)]">
                                     <tr className="text-[#EAF0FF]">
-                                      {['employee_id', 'employee_name', 'city', 'contract_name', 'planned_start_time', 'planned_end_time', 'shift_hours'].map(
+                                      {['employee_id', 'employee_name', 'city', 'contract_name', 'planned_start_time', 'planned_end_time', 'shift_hours', 'actual_hours'].map(
                                         (h) => (
                                           <th key={h} className="px-3 py-2 text-right border-b border-[rgba(255,255,255,0.1)] whitespace-nowrap">
                                             {h}
@@ -836,7 +885,7 @@ export default function ShiftsPage() {
                                   <tbody>
                                     {assigned.map((r: any, i: number) => (
                                       <tr key={i} className="border-b border-[rgba(255,255,255,0.06)] hover:bg-[rgba(0,245,255,0.05)]">
-                                        {['employee_id', 'employee_name', 'city', 'contract_name', 'planned_start_time', 'planned_end_time', 'shift_hours'].map((k) => (
+                                        {['employee_id', 'employee_name', 'city', 'contract_name', 'planned_start_time', 'planned_end_time', 'shift_hours', 'actual_hours'].map((k) => (
                                           <td key={k} className="px-3 py-2 text-[rgba(234,240,255,0.85)] whitespace-nowrap">
                                             {String(r?.[k] ?? '')}
                                           </td>
@@ -851,7 +900,7 @@ export default function ShiftsPage() {
 
                             <div className="overflow-hidden rounded-lg border border-[rgba(255,255,255,0.10)]">
                               <div className="px-3 py-2 text-sm text-[#EAF0FF] border-b border-[rgba(255,255,255,0.08)]">
-                                ❌ الرايدرز غير الحاجزين ({unassigned.length})
+                                ❌ الرايدرز غير الحاجزين حسب يوم بداية الشفت ({unassigned.length})
                               </div>
                               <SupervisorTableSection
                                 fileNameBase={`shifts-detail-${safeFilePart(activeScope)}-${safeFilePart(sup)}-unassigned`}

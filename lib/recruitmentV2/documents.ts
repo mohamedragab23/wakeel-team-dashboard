@@ -1,3 +1,4 @@
+import { normalizePhoneDigits } from './searchNormalize';
 /**
  * Recruitment V2 — candidate documents: Drive upload + checklist building
  * (Phase 2).
@@ -126,11 +127,7 @@ export type CandidateSearchMatch = {
 const CANDIDATE_SEARCH_COLS = { candidateId: 0, fullName: 1, phone: 2, governorate: 24 } as const;
 
 /** Digits only, Arabic-Indic digits converted to Western — «٠١٠١» matches «0101». */
-export function normalizePhoneDigits(value: unknown): string {
-  return String(value ?? '')
-    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-    .replace(/\D/g, '');
-}
+export { normalizePhoneDigits } from './searchNormalize';
 
 /**
  * P2-14 — find candidates by name or phone for the documents page
@@ -165,7 +162,7 @@ export function searchCandidatesForDocuments(
     const governorate = String(row[CANDIDATE_SEARCH_COLS.governorate] ?? '').trim();
     if (!isInScope(governorate)) continue;
     const nameHit = qName.length > 0 && normalizeGovernorate(fullName).includes(qName);
-    const phoneHit = qDigits.length >= 4 && normalizePhoneDigits(phone).includes(qDigits);
+    const phoneHit = q.replace(/[^0-9٠-٩]/g, '').length >= 4 && qDigits.length > 0 && normalizePhoneDigits(phone).includes(qDigits);
     if (!nameHit && !phoneHit) continue;
     matches.push({ candidateId, fullName, phone, governorate });
   }

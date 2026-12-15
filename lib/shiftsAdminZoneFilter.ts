@@ -4,6 +4,7 @@ import {
   type LegacyEmployeeRow,
   type LegacyJoinedRow,
 } from '@/lib/shiftsPivot';
+import type { ReviewHoursRow } from '@/lib/shiftHoursReview';
 
 export type ShiftsReportsBundle = {
   pivotByDate?: Record<string, Array<{ city: string; HQ: number; assigned: number; unassigned: number; pct: number }>>;
@@ -11,6 +12,7 @@ export type ShiftsReportsBundle = {
   assignedRowsByDate?: Record<string, any[]>;
   unassignedRowsByDate?: Record<string, any[]>;
   supervisorOptions?: string[];
+  reviewHoursByDate?: Record<string, {rows:ReviewHoursRow[];skipped:number;supported:boolean}>;
   supervisorSummaryByDate?: Record<
     string,
     Array<{
@@ -123,7 +125,7 @@ export function filterShiftsReportsBySupervisorNames(
       const total = empIdsForSup.length;
       const notBookedCount = Math.max(0, total - bookedCount);
       const pct = total > 0 ? (bookedCount / total) * 100 : 0;
-      const totalBookedHours = bookedRows.reduce((sum, r) => sum + (Number(r?.shift_hours) || 0), 0);
+      const totalBookedHours = (reports.reviewHoursByDate?.[d]?.rows || []).filter(r=>idSet.has(normShiftId(r.employee_id))).reduce((sum,r)=>sum+r.booked_hours,0);
       supSummary.push({
         supervisor: sup,
         total,
@@ -159,6 +161,7 @@ export function filterShiftsReportsBySupervisorNames(
       assignedRowsByDate,
       unassignedRowsByDate,
       supervisorOptions,
+      reviewHoursByDate: Object.fromEntries(datesUsed.map(d => [d, {...reports.reviewHoursByDate?.[d], supported: reports.reviewHoursByDate?.[d]?.supported ?? false, skipped:reports.reviewHoursByDate?.[d]?.skipped ?? 0, rows:(reports.reviewHoursByDate?.[d]?.rows || []).filter(r=>supervisorNames.has(normShiftId(r.supervisor)))}])),
       supervisorSummaryByDate,
     },
   };

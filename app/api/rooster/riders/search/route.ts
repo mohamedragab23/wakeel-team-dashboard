@@ -19,6 +19,7 @@ import { getAllRiders, type Rider } from '@/lib/adminService';
 import { riderCodesMatch } from '@/lib/riderCodeUtils';
 import { mergeRiderProfile, type RiderSearchType, type MergedRiderProfile } from '@/lib/rooster/riderMerge';
 import { recordMetric } from '@/lib/telemetry';
+import { isWakeelSearchRider } from '@/lib/rooster/searchScope';
 
 export const dynamic = 'force-dynamic';
 // 120s (not 60s): if the Rooster session is fully dead this can reach Layer
@@ -86,13 +87,17 @@ export async function GET(request: NextRequest) {
 
     // Enrich with dashboard (Sheets) data -- dashboard wins on conflicts, per the frozen merge rule.
     const dashboardRiders: Rider[] = outcome.employees.length ? await getAllRiders(true) : [];
-    const merged: MergedRiderProfile[] = outcome.employees.map((emp) => {
+    const employees = outcome.employees.filter((emp) => isWakeelSearchRider(emp,dashboardRiders));
+    if (employees.length > 30) return NextResponse.json({success:false,error:'نتائج كثيرة؛ أدخل قيمة بحث أكثر تحديدًا.'},{status:400});
+    const merged: MergedRiderProfile[] = employees.map((emp) => {
       const dashboardMatch = dashboardRiders.find((r) => riderCodesMatch(r.code, String(emp.id))) || null;
-      return mergeRiderProfile(dashboardMatch, emp);
+      const profile = mergeRiderProfile(dashboardMatch, emp);
+      if (profile.additionalRoosterFields) delete profile.additionalRoosterFields.bank_data;
+      return profile;
     });
 
     // Additive Starting Points + Documents enrichment (never fails the search).
-    const results = await RoosterClient.enrichRiderProfiles(merged, outcome.employees);
+    const results = await RoosterClient.enrichRiderProfiles(merged, employees);
 
     void recordMetric({ feature: 'rider_search', metric: 'exec_ms', value: Date.now() - startedAt, tags: { type } });
     return NextResponse.json({ success: true, results });

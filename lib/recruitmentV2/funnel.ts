@@ -30,6 +30,7 @@ export const FUNNEL_EVENT_TYPES = [
   'pickup_contact',
   'equipment_received',
   'supervisor_assigned',
+  'supervisor_received',
 ] as const;
 
 export type FunnelEventType = (typeof FUNNEL_EVENT_TYPES)[number];

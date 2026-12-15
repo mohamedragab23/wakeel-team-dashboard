@@ -149,7 +149,7 @@ export async function getSheetDataOrThrow(
 
 // Append data to sheet with batch processing for large datasets
 // Data is ADDED to existing data (not replaced) - important for historical tracking
-export async function appendToSheet(sheetName: string, values: any[][], useCache: boolean = true): Promise<boolean> {
+export async function appendToSheet(sheetName: string, values: any[][], useCache: boolean = true, atomic = false): Promise<boolean> {
   try {
     if (!values || values.length === 0) {
       console.log(`[GoogleSheets] No values to append to ${sheetName}`);
@@ -162,7 +162,7 @@ export async function appendToSheet(sheetName: string, values: any[][], useCache
     // This avoids calculating row numbers and prevents exceeding grid limits
     const BATCH_SIZE = 100;
     
-    if (values.length <= BATCH_SIZE) {
+    if (atomic || values.length <= BATCH_SIZE) {
       // Small dataset - single append
       // Use A1 as range - Google Sheets will automatically find the last row
       await sheets.spreadsheets.values.append({
@@ -381,7 +381,7 @@ export async function updateSheetRow(
     return true;
   } catch (error) {
     console.error(`Error updating row ${rowNumber} in sheet ${sheetName}:`, error);
-    return false;
+    throw error;
   }
 }
 

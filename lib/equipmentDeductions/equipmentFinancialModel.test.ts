@@ -17,8 +17,8 @@ describe('equipmentFinancialModel', () => {
     assert.deepEqual(splitInstallmentsMilliemes(90000), [30000, 30000, 30000]);
   });
 
-  it('800 liability installments 300+300+200', () => {
-    assert.deepEqual(splitInstallmentsMilliemes(80000), [30000, 30000, 20000]);
+  it('800 liability installments 267+267+266', () => {
+    assert.deepEqual(splitInstallmentsMilliemes(80000), [26700, 26700, 26600]);
   });
 
   it('500 → 300+200', () => {
@@ -115,6 +115,6 @@ describe('equipmentFinancialModel', () => {
   });
 
   it('capped split helper matches money.ts', () => {
-    assert.deepEqual(splitInstallmentsMilliemesCapped(80000), [30000, 30000, 20000]);
+    assert.deepEqual(splitInstallmentsMilliemesCapped(80000), [26700, 26700, 26600]);
   });
 });

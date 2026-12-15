@@ -21,7 +21,8 @@ export function isEquipmentLedgerEnabled(): boolean {
 }
 
 export function isAutoEquipmentDeductionsEnabled(): boolean {
-  return envTrue('FEATURE_AUTO_EQUIPMENT_DEDUCTIONS_ENABLED');
+  // Equipment installments are entered explicitly by supervisors.
+  return false;
 }
 
 export function isEquipmentReturnsV2Enabled(): boolean {

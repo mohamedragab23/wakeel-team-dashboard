@@ -1,3 +1,4 @@
+import { normalizeRiderCodeForPerformance } from '@/lib/riderCodeUtils';
 import { getSheetData, appendToSheet } from '@/lib/googleSheets';
 import { getMainSpreadsheetId, getSheetsClientFor } from '@/lib/googleSheetsAuth';
 import { invalidateAfterPerformanceSync } from '@/lib/cacheInvalidation';
@@ -120,4 +121,34 @@ export async function performanceDateExists(dateIso: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function planPerformanceAppend(existing: unknown[][], incoming: any[][], firstChunk: boolean):
+  { rows: any[][] } | { error: string } {
+  const dates = new Set(incoming.map(row => normalizeAnyDateToIso(row[0])));
+  const seenDates = new Set<string | null>();
+  const byKey = new Map<string, unknown[]>();
+  const key = (date: string | null, code: unknown) => JSON.stringify([date, normalizeRiderCodeForPerformance(code)]);
+  for (const row of existing) {
+    const date = normalizeAnyDateToIso(row[0]);
+    if (!dates.has(date)) continue;
+    seenDates.add(date);
+    byKey.set(key(date, row[1]), row);
+  }
+  const rows: any[][] = [];
+  for (const row of incoming) {
+    const date = normalizeAnyDateToIso(row[0]);
+    const id = key(date, row[1]);
+    const previous = byKey.get(id);
+    if (previous) {
+      if (row.slice(2).some((value, i) => String(value ?? '') !== String(previous[i + 2] ?? ''))) {
+        return { error: 'يوجد سجل أداء مختلف لنفس المندوب في نفس اليوم' };
+      }
+    } else {
+      if (firstChunk && seenDates.has(date)) return { error: 'تم رفع بيانات لهذا التاريخ مسبقًا' };
+      rows.push(row);
+      byKey.set(id, row);
+    }
+  }
+  return { rows };
 }

@@ -4,6 +4,7 @@ import { getStoredUser } from '@/lib/clientSession';
 import { authFetch } from '@/lib/authFetch';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useDistributionQueue } from './useDistributionQueue';
 import Link from 'next/link';
 import { adminCanAccessRecruitment, parseLimitedFeatures } from '@/lib/adminFeatureAccess';
 import type { RecruitmentStats } from '@/lib/recruitment/types';
@@ -35,10 +36,16 @@ export default function RecruitmentAdminDashboardSection() {
       return json.success ? (json.data as RecruitmentStats) : null;
     } });
 
+  const queue = useDistributionQueue();
   if (!show) return null;
 
   return (
     <div className="bg-violet-50 border border-violet-200 rounded-xl p-4 mt-6">
+      <Link href="/recruitment/v2-distribution" className="block rounded-lg bg-indigo-950 text-white p-4 mb-4">
+        توزيع المفعّلين • {queue.isError ? 'تعذر تحميل القائمة' : queue.data ? queue.data.count + ' بانتظار مشرف • ' + queue.data.issues + ' محتاجين مراجعة' : 'جارٍ التحديث'}
+        {!queue.isError && queue.data?.oldest && ' • أقدم تفعيل ' + queue.data.oldest}
+        <span className="block text-xs">فتح قائمة التوزيع</span>
+      </Link>
       <div className="flex justify-between items-center mb-3">
         <h3 className="text-lg font-semibold text-violet-900">📋 إدارة التعيين (المرشحين)</h3>
         <Link href="/recruitment" className="text-sm text-violet-700 hover:underline">

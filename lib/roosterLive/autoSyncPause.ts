@@ -11,8 +11,8 @@
  * actions (e.g. the dashboard "استيراد تلقائي من Rooster" button) are always
  * active regardless of this flag.
  */
-// Paused at the owner's request while Delivery Hero repairs Rooster (2026-11-23).
-export const ROOSTER_AUTO_SYNC_PAUSED = true;
+// Restored on the laptop after the owner's authorization in December 2026.
+export const ROOSTER_AUTO_SYNC_PAUSED = false;
 
 export const ROOSTER_AUTO_SYNC_PAUSE_REASON =
   'تم إيقاف السحب التلقائي من Rooster مؤقتًا — راجع lib/roosterLive/autoSyncPause.ts للتفاصيل.';

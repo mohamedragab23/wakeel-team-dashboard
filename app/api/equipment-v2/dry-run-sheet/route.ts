@@ -27,6 +27,13 @@ import {
 import { appendAuditEntry } from '@/lib/equipmentV2/auditLog';
 import { supervisorDeductionToSheetLine } from '@/lib/equipmentV2/supervisorDeductions';
 import type { PayoutCycleRef } from '@/lib/equipmentV2/installments';
+import { getSheetDataOrThrow } from '@/lib/googleSheets';
+import { SHEET_EQUIPMENT_PAYROLL_ACTUAL, SHEET_DEDUCTIONS_IMPORT } from '@/lib/equipmentSheetConstants';
+import { rowToPayoutCycle } from '@/lib/payoutCycles/store';
+import { mergeLegacyDeductions } from '@/lib/equipmentV2/legacyDeductionMerge';
+import { parseVerifiedEquipmentActuals } from '@/lib/equipmentV2/actualEvidence';
+import { listAllAllocations } from '@/lib/equipmentV2/postgresAllocationStore';
+import { getTicketingSql } from '@/lib/ticketing/db/client';
 
 export const dynamic = 'force-dynamic';
 
@@ -96,14 +103,25 @@ export async function POST(request: NextRequest) {
     const declarations = await store.listDeclarations();
     const supervisorRecords = await store.listSupervisorDeductions(cycleId);
     const supervisorLines = supervisorRecords.map(supervisorDeductionToSheetLine);
+    const rawCycle = cycleRows.find((row) => String(row?.[0] ?? '').trim() === cycleId);
+    const fullCycle = rawCycle ? rowToPayoutCycle(rawCycle, 0) : null;
+    if (!fullCycle) throw new Error('بيانات دورة القبض غير مكتملة');
+    const legacyRows = await getSheetDataOrThrow(SHEET_DEDUCTIONS_IMPORT, false);
+    const merged = mergeLegacyDeductions(legacyRows, fullCycle, supervisorLines);
+    // Read-only equipment-specific reconciliation; no ledger or wallet mutation.
+    const actualRows = await getSheetDataOrThrow(SHEET_EQUIPMENT_PAYROLL_ACTUAL, false);
+    const storedAllocations = await listAllAllocations(getTicketingSql());
+    const actuals = [...parseVerifiedEquipmentActuals(actualRows), ...storedAllocations.map((record) => record.approval)];
 
     const result = buildDryRunSheet({
       cycleId,
       cycles,
       liabilities,
-      supervisorLines,
+      supervisorLines: merged.lines,
       declarations,
+      actuals,
     });
+    result.sheet.exceptions.push(...merged.exceptions);
 
     // Best-effort audit trail for the dry-run itself (a failed audit write
     // must not fail the review output — the dry-run writes nothing else).

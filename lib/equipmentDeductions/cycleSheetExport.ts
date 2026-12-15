@@ -1,7 +1,6 @@
 /**
  * Cycle export for admin → Talabat Accounts upload.
- * Merges REQUEST ledger «الاستقطاعات» with outstanding equipment liabilities
- * so missing prep rows still appear in the file the admin uploads.
+ * Exports existing REQUEST rows. Equipment requests are entered manually.
  */
 import {
   ARABIC_MONTH_NAMES,
@@ -10,14 +9,8 @@ import {
   SHEET_DEDUCTIONS_IMPORT,
   type DeductionCycleKey,
 } from '@/lib/equipmentSheetConstants';
-import { computeAutoRequestDecision } from '@/lib/equipmentDeductions/autoRequest';
-import { scheduleFromPersistedOriginalMilli } from '@/lib/equipmentPricing';
-import { listOutstandingIssues } from '@/lib/equipmentLiability/store';
 import { getSheetDataOrThrow } from '@/lib/googleSheets';
-import { milliemesToEgp } from '@/lib/money';
-import { listPayoutCycles } from '@/lib/payoutCycles/store';
 import type { PayoutCycle } from '@/lib/payoutCycles/types';
-import { normalizeRiderCodeForPerformance } from '@/lib/riderCodeUtils';
 
 const H = DEDUCTION_IMPORT_HEADERS;
 
@@ -116,6 +109,7 @@ export type CycleDeductionExportSummary = {
   manual: number;
   other: number;
   filledFromLiabilities: number;
+  excludedAutomaticEquipment: number;
   rows: CycleDeductionExportRow[];
 };
 
@@ -151,63 +145,29 @@ export async function loadCycleDeductionExport(
     false,
     `${SHEET_DEDUCTIONS_IMPORT}!A:AZ`
   );
+  return buildCycleDeductionExport(cycle, data);
+}
+
+export function buildCycleDeductionExport(
+  cycle: PayoutCycle,
+  data: unknown[][]
+): CycleDeductionExportSummary {
   const rows: CycleDeductionExportRow[] = [];
-  const seenEquipment = new Set<string>();
+  let excludedAutomaticEquipment = 0;
   for (let i = 1; i < data.length; i++) {
     const raw = data[i] || [];
     if (!rowBelongsToCycle(raw, cycle)) continue;
     const mapped = toExportRow(raw);
-    rows.push(mapped);
-    if (mapped.السبب === 'معدات' || mapped.source === 'auto_equipment') {
-      const code = normalizeRiderCodeForPerformance(mapped.كود_المندوب);
-      if (code) seenEquipment.add(code);
+    // Keep historical automatic records in the sheet, but never export them
+    // as deductions after switching equipment to supervisor entry.
+    if (mapped.source === 'auto_equipment') {
+      excludedAutomaticEquipment += 1;
+      continue;
     }
+    rows.push(mapped);
   }
 
-  let filledFromLiabilities = 0;
-  const allCycles = await listPayoutCycles();
-  const outstanding = await listOutstandingIssues();
-  const label = cycleLabelForPayout(cycle);
-  const month = monthLabelForPayout(cycle);
-  const uploadedAt = new Date().toISOString();
-
-  for (const issue of outstanding) {
-    const code = normalizeRiderCodeForPerformance(issue.riderCode);
-    if (!code || seenEquipment.has(code)) continue;
-    const schedule = issue.installmentSchedule?.length
-      ? issue.installmentSchedule
-      : scheduleFromPersistedOriginalMilli(issue.originalLiabilityMilli);
-    const decision = computeAutoRequestDecision({
-      remainingMilli: issue.outstandingMilli,
-      schedule,
-      installmentsCompleted: issue.installmentsCompleted,
-      amountDeductedMilli: issue.amountDeductedMilli,
-      cycle,
-      allCycles,
-      activationDate: issue.activationDate,
-      riderCode: issue.riderCode,
-      equipmentIssueId: issue.equipmentIssueId,
-      existingFleetLiability: true,
-    });
-    if (decision.action !== 'request') continue;
-    filledFromLiabilities += 1;
-    seenEquipment.add(code);
-    rows.push({
-      تاريخ_الرفع: uploadedAt,
-      كود_المشرف: issue.supervisorCodeSnapshot,
-      اسم_المشرف: issue.supervisorNameSnapshot,
-      كود_المندوب: issue.riderCode,
-      اسم_المندوب: issue.riderNameSnapshot,
-      قيمة_الاستقطاع: String(milliemesToEgp(decision.originalAmountMilli)),
-      السبب: 'معدات',
-      الزون: issue.zoneSnapshot,
-      دورة_الاستقطاع: label,
-      شهر: month,
-      سنة: String(cycle.year),
-      source: 'auto_equipment',
-      deductionId: decision.deductionId,
-    });
-  }
+  const filledFromLiabilities = 0;
 
   let equipment = 0;
   let manual = 0;
@@ -219,7 +179,7 @@ export async function loadCycleDeductionExport(
     else other += 1;
   }
 
-  return { total: rows.length, equipment, manual, other, filledFromLiabilities, rows };
+  return { total: rows.length, equipment, manual, other, filledFromLiabilities, excludedAutomaticEquipment, rows };
 }
 
 const EXPORT_COLUMNS: Array<keyof CycleDeductionExportRow> = [

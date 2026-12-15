@@ -1,3 +1,4 @@
+import { withSheetWriteLock } from '@/lib/upstashRest';
 /**
  * Salary Configuration API
  * Admin can configure supervisor salary settings
@@ -9,7 +10,7 @@ import { extractBearerToken } from '@/lib/requestAuth';
 import { verifyToken } from '@/lib/auth';
 import { assertAdminApiAccess } from '@/lib/adminApiAccess';
 import { assertLimitedAdminSupervisorZoneAccess, getSupervisorCodesInAdminDataScope } from '@/lib/adminZoneScope';
-import { getSheetData, updateSheetRange } from '@/lib/googleSheets';
+import { getSheetDataOrThrow, getSheetData, updateSheetRange } from '@/lib/googleSheets';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,87 +56,79 @@ export async function POST(request: NextRequest) {
     const { appendToSheet, ensureSheetExists } = await import('@/lib/googleSheets');
     
     try {
-      // Ensure sheet exists with headers
-      const headers = ['كود المشرف', 'نوع الراتب', 'الراتب الثابت', 'نطاقات النوع الأول', 'النسبة الأساسية', 'نسبة المشرف'];
-      await ensureSheetExists('إعدادات_الرواتب', headers);
+      return await withSheetWriteLock('salary-config:' + supervisorIdTrimmed, async () => {
+        // Ensure sheet exists with headers
+        const headers = ['كود المشرف', 'نوع الراتب', 'الراتب الثابت', 'نطاقات النوع الأول', 'النسبة الأساسية', 'نسبة المشرف'];
+        await ensureSheetExists('إعدادات_الرواتب', headers);
       
-      // Get existing configs
-      let configData: any[][] = [];
-      try {
-        const sheetData = await getSheetData('إعدادات_الرواتب', false);
-        configData = Array.isArray(sheetData) ? (sheetData as any[][]) : [];
-      } catch (error) {
-        console.error('Error getting salary config data:', error);
-        configData = [];
-      }
-
-      // Find if config exists
-      let existingRowIndex = -1;
-      for (let i = 1; i < configData.length; i++) {
-        if (configData[i][0]?.toString().trim() === supervisorIdTrimmed) {
-          existingRowIndex = i + 1; // Google Sheets is 1-indexed
-          break;
+        // Get existing configs
+        const configData = await getSheetDataOrThrow('إعدادات_الرواتب', false);
+        if (configData.slice(1).filter(row => String(row[0] ?? '').trim() === supervisorIdTrimmed).length > 1) {
+          return NextResponse.json({ success: false, error: 'يوجد أكثر من إعداد لنفس المشرف' }, { status: 409 });
         }
-      }
 
-      // Prepare config row
-      const configRow = [
-        supervisorIdTrimmed, // Column A: Supervisor Code
-        salaryMethod, // Column B: Method (fixed, commission_type1, commission_type2)
-        salaryMethod === 'fixed' ? (fixedSalary || 0) : '', // Column C: Fixed Amount
-        salaryMethod === 'commission_type1' ? JSON.stringify(type1Ranges || []) : '', // Column D: Type1 Ranges
-        salaryMethod === 'commission_type2' ? (type2BasePercentage || 11) : '', // Column E: Type2 Base %
-        salaryMethod === 'commission_type2' ? (type2SupervisorPercentage || 60) : '', // Column F: Type2 Supervisor %
-      ];
+        // Find if config exists
+        let existingRowIndex = -1;
+        for (let i = 1; i < configData.length; i++) {
+          if (configData[i][0]?.toString().trim() === supervisorIdTrimmed) {
+            existingRowIndex = i + 1; // Google Sheets is 1-indexed
+            break;
+          }
+        }
 
-      if (existingRowIndex > 0) {
-        // Update existing row
-        const { updateSheetRow } = await import('@/lib/googleSheets');
-        await updateSheetRow('إعدادات_الرواتب', existingRowIndex, configRow);
-      } else {
-        // Append new row
-        await appendToSheet('إعدادات_الرواتب', [configRow], false);
-      }
+        // Prepare config row
+        const configRow = [
+          supervisorIdTrimmed, // Column A: Supervisor Code
+          salaryMethod, // Column B: Method (fixed, commission_type1, commission_type2)
+          salaryMethod === 'fixed' ? (fixedSalary || 0) : '', // Column C: Fixed Amount
+          salaryMethod === 'commission_type1' ? JSON.stringify(type1Ranges || []) : '', // Column D: Type1 Ranges
+          salaryMethod === 'commission_type2' ? (type2BasePercentage || 11) : '', // Column E: Type2 Base %
+          salaryMethod === 'commission_type2' ? (type2SupervisorPercentage || 60) : '', // Column F: Type2 Supervisor %
+        ];
 
-      // Also update the supervisor's salaryType in المشرفين sheet (مصدر ثانوي؛ المصدر الرئيسي إعدادات_الرواتب)
-      try {
-        const { updateSupervisor } = await import('@/lib/adminService');
-        const updateResult = await updateSupervisor(supervisorIdTrimmed, {
-          salaryType: salaryMethod as 'fixed' | 'commission_type1' | 'commission_type2',
-          salaryAmount: salaryMethod === 'fixed' ? fixedSalary : null,
-          commissionFormula:
-            salaryMethod === 'commission_type1'
-              ? JSON.stringify(type1Ranges || [])
-              : salaryMethod === 'commission_type2'
-                ? JSON.stringify({
-                    type2BasePercentage: type2BasePercentage ?? 11,
-                    type2SupervisorPercentage: type2SupervisorPercentage ?? 60,
-                  })
-                : null,
-        });
-        
-        if (!updateResult.success) {
-          console.error(`[SalaryConfig] Failed to update supervisor salaryType: ${updateResult.error}`);
-          // Continue anyway - the config is saved in إعدادات_الرواتب sheet
+        if (existingRowIndex > 0) {
+          // Update existing row
+          const { updateSheetRow } = await import('@/lib/googleSheets');
+          await updateSheetRow('إعدادات_الرواتب', existingRowIndex, configRow);
         } else {
-          console.log(`[SalaryConfig] Successfully updated supervisor "${supervisorIdTrimmed}" salaryType to "${salaryMethod}"`);
+          // Append new row
+          await appendToSheet('إعدادات_الرواتب', [configRow], false);
         }
-      } catch (updateError: any) {
-        console.error(`[SalaryConfig] Error updating supervisor:`, updateError);
-        // Continue - config is saved in إعدادات_الرواتب sheet
-      }
 
-      return NextResponse.json({
-        success: true,
-        message: 'تم حفظ إعدادات الراتب بنجاح',
-        config: {
-          supervisorId,
-          salaryMethod,
-          fixedSalary,
-          type1Ranges,
-          type2BasePercentage,
-          type2SupervisorPercentage,
-        },
+        // Also update the supervisor's salaryType in المشرفين sheet (مصدر ثانوي؛ المصدر الرئيسي إعدادات_الرواتب)
+        try {
+          const { updateSupervisor } = await import('@/lib/adminService');
+          const updateResult = await updateSupervisor(supervisorIdTrimmed, {
+            salaryType: salaryMethod as 'fixed' | 'commission_type1' | 'commission_type2',
+            salaryAmount: salaryMethod === 'fixed' ? fixedSalary : null,
+            commissionFormula:
+              salaryMethod === 'commission_type1'
+                ? JSON.stringify(type1Ranges || [])
+                : salaryMethod === 'commission_type2'
+                  ? JSON.stringify({
+                      type2BasePercentage: type2BasePercentage ?? 11,
+                      type2SupervisorPercentage: type2SupervisorPercentage ?? 60,
+                    })
+                  : null,
+          });
+        
+          if (!updateResult.success) throw new Error('Supervisor salary sync failed');
+        } catch {
+          return NextResponse.json({ success: false, error: 'تم حفظ إعداد الراتب وتعذرت مزامنة سجل المشرف. أعد الحفظ لإكمال المزامنة.' }, { status: 503 });
+        }
+
+        return NextResponse.json({
+          success: true,
+          message: 'تم حفظ إعدادات الراتب بنجاح',
+          config: {
+            supervisorId,
+            salaryMethod,
+            fixedSalary,
+            type1Ranges,
+            type2BasePercentage,
+            type2SupervisorPercentage,
+          },
+        });
       });
     } catch (error: any) {
       console.error('Error saving salary config:', error);
@@ -181,21 +174,7 @@ export async function GET(request: NextRequest) {
 
     if (supervisorId) {
       // Get specific supervisor config from إعدادات_الرواتب sheet
-      let configData: any[][] = [];
-      try {
-        const sheetData = await getSheetData('إعدادات_الرواتب', false);
-        configData = Array.isArray(sheetData) ? (sheetData as any[][]) : [];
-      } catch (error) {
-        // Sheet doesn't exist, return default
-        return NextResponse.json({
-          success: true,
-          data: {
-            supervisorId,
-            salaryMethod: 'fixed',
-            fixedSalary: 0,
-          },
-        });
-      }
+      const configData = await getSheetDataOrThrow('إعدادات_الرواتب', false);
 
       for (let i = 1; i < configData.length; i++) {
         const row = configData[i];

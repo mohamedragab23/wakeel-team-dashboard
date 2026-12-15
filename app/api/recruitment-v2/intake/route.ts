@@ -68,11 +68,12 @@ export async function GET(request: NextRequest) {
     const store = getRecruitmentV2Store();
     const rows = await store.listCandidateRows();
     const mine = rows.filter((r) => String(r[CANDIDATE_V2_COLS.sourceGirl] ?? '').trim() === girlId);
+    // Fetch the events tab once for all of this girl's candidates.
+    const allEvents = await store.listFunnelEvents();
     const out = [];
     for (const row of mine) {
       const candidateId = String(row[0] ?? '').trim();
-      const events = await store.listFunnelEvents(candidateId);
-      const contacts = eventsForCandidate(events, candidateId).filter((e) => e.type === 'manager_contact');
+      const contacts = eventsForCandidate(allEvents, candidateId).filter((e) => e.type === 'manager_contact');
       const last = contacts[contacts.length - 1];
       out.push({
         candidateId,

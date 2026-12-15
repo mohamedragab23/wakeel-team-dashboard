@@ -161,7 +161,7 @@ export default function Layout({ children }: LayoutProps) {
         { href: '/equipment-delivery', label: 'تسليم معدات', icon: '📤' },
         { href: '/equipment-return', label: 'استرجاع معدات', icon: '📥' },
         { href: '/supervisor/equipment-status', label: 'عهدة/تسوية معدات الطيارين', icon: '🧾' },
-        { href: '/supervisor/equipment-v2', label: 'خصومات وإقرارات المعدات', icon: '🧾' },
+        { href: '/supervisor/equipment-v2', label: 'الاستقطاعات والمعدات', icon: '🧾' },
         { href: '/termination-requests', label: 'الإقالات', icon: '🚫' },
         { href: '/reactivation-requests', label: 'إعادة التفعيل', icon: '🔄' },
         { href: '/rider-metadata-audit', label: 'تدقيق بيانات المناديب', icon: '📝' },

@@ -25,6 +25,7 @@ import { getRoosterCityMap, resolveRoosterCityId } from '@/lib/rooster/cityMap';
 import { RoosterClient } from '@/lib/rooster/RoosterClient';
 import { appendAuditLog } from '@/lib/auditLog';
 import { recordMetric } from '@/lib/telemetry';
+import { shiftImportRanges } from '@/lib/shiftImportRange';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -147,16 +148,19 @@ export async function POST(request: NextRequest) {
     if (spanDays < 0) {
       return NextResponse.json({ success: false, error: 'تاريخ النهاية قبل تاريخ البداية' }, { status: 400 });
     }
-    if (spanDays > MAX_RANGE_DAYS) {
+    if (!Number.isFinite(spanDays) || spanDays + 1 > MAX_RANGE_DAYS) {
       return NextResponse.json(
-        { success: false, error: `أقصى مدى مسموح به ${MAX_RANGE_DAYS} يوم (المطلوب: ${spanDays} يوم)` },
+        { success: false, error: `أقصى مدى مسموح به ${MAX_RANGE_DAYS} يوم (المطلوب: ${spanDays + 1} يوم)` },
         { status: 400 }
       );
     }
 
-    let exported: { filename: string; bytes: ArrayBuffer };
+    let ranges: Array<{startDate:string;endDate:string}>;
+    try { ranges = shiftImportRanges(startDate, endDate, MAX_RANGE_DAYS); }
+    catch { return NextResponse.json({success:false,error:'التاريخ أو المدى غير صالح'}, {status:400}); }
+    const exported: Array<{ filename: string; bytes: ArrayBuffer }> = [];
     try {
-      exported = await RoosterClient.exportShiftsCsv({ cityId, cityLabel: zone, startDate, endDate });
+      for(const range of ranges) exported.push(await RoosterClient.exportShiftsCsv({cityId,cityLabel:zone,...range}));
     } catch (e: any) {
       void recordMetric({ feature: 'shift_import', metric: 'api_failure' });
       console.error('[api/rooster/shifts/import] RoosterClient.exportShiftsCsv failed:', e);
@@ -182,7 +186,7 @@ export async function POST(request: NextRequest) {
     const analyzed = await analyzeLegacyShifts({
       viewer: { role: decoded.role!, name: decoded.name || '', code: decoded.code || '' },
       allowedSupervisorNames,
-      files: [{ name: exported.filename, bytes: exported.bytes }],
+      files: exported.map(file=>({name:file.filename,bytes:file.bytes})),
       rangeStart: startDate,
       rangeEnd: endDate,
       selectedDates: [],
@@ -195,7 +199,7 @@ export async function POST(request: NextRequest) {
       entityCode: `${zone}:${startDate}:${endDate}`,
       actorCode: decoded.code || '',
       actorName: decoded.name || '',
-      after: { zone, cityId, startDate, endDate, filename: exported.filename },
+      after: { zone, cityId, startDate, endDate, filenames: exported.map(file=>file.filename) },
     }).catch((err) => {
       console.error('[api/rooster/shifts/import] appendAuditLog failed:', err);
       void recordMetric({ feature: 'audit_log', metric: 'api_failure', tags: { action: 'shift_import' } });

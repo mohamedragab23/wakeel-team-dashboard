@@ -136,7 +136,7 @@ function proposedToCycles(year: number, month: number): PayoutCycle[] {
  * Canonical ONE-rider / ONE-cycle preparation scenario (injectable fakes only).
  *
  * Rider activated Aug 1 during Cycle 1 → first equipment deduction = Cycle 2.
- * Security paid → original 800; installment 1 expected = 26667 milli.
+ * Security paid → original 800; installment 1 expected = 26700 milli.
  * Actual from Manager file simulated equal to Expected → Allocation match.
  */
 export function buildCanonicalControlledTestPack(params?: {

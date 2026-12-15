@@ -1,6 +1,7 @@
 'use client';
 
 import Layout from '@/components/Layout';
+import Link from 'next/link';
 import { authFetch } from '@/lib/authFetch';
 import { formatMilliemesAsEgp } from '@/lib/money';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,29 +21,10 @@ export default function EquipmentActualReconcilePage() {
   const [confirm, setConfirm] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const [walletFile, setWalletFile] = useState<File | null>(null);
-  const [walletCycleId, setWalletCycleId] = useState('');
-  const [walletConfirm, setWalletConfirm] = useState(false);
-  const [walletMsg, setWalletMsg] = useState<string | null>(null);
-  const [walletResult, setWalletResult] = useState<{
-    applied?: Array<Record<string, unknown>>;
-    exceptions?: Array<Record<string, unknown>>;
-    nextCyclePrep?: Array<Record<string, unknown>>;
-    sourceColumns?: Record<string, string>;
-  } | null>(null);
-
   const list = useQuery({
     queryKey: ['admin', 'equipment-actual-reconcile'],
     queryFn: async () => {
       const res = await authFetch('/api/admin/equipment-actual-reconcile');
-      return res.json();
-    },
-  });
-
-  const mapping = useQuery({
-    queryKey: ['admin', 'equipment-wallet-import-meta'],
-    queryFn: async () => {
-      const res = await authFetch('/api/admin/equipment-wallet-import');
       return res.json();
     },
   });
@@ -77,32 +59,8 @@ export default function EquipmentActualReconcilePage() {
     },
   });
 
-  const walletImport = useMutation({
-    mutationFn: async () => {
-      if (!walletFile) throw new Error('no file');
-      const fd = new FormData();
-      fd.append('file', walletFile);
-      fd.append('cycleId', walletCycleId.trim());
-      fd.append('actualDeductionDate', actualDate);
-      fd.append('operatorConfirmation', walletConfirm ? 'true' : 'false');
-      const res = await authFetch('/api/admin/equipment-wallet-import', {
-        method: 'POST',
-        body: fd,
-      });
-      return res.json();
-    },
-    onSuccess: (data) => {
-      setWalletResult(data);
-      setWalletMsg(data.message || data.error || (data.success ? 'تم' : 'فشل'));
-      if (data.success) {
-        qc.invalidateQueries({ queryKey: ['admin', 'equipment-actual-reconcile'] });
-      }
-    },
-  });
-
   const rows = list.data?.rows || [];
   const safety = list.data?.safety;
-  const cols = mapping.data?.sourceColumns;
 
   return (
     <Layout>
@@ -118,12 +76,6 @@ export default function EquipmentActualReconcilePage() {
           <div className="text-xs text-[rgba(234,240,255,0.65)] border border-white/15 rounded-lg p-2 bg-[#12182B]">
             FA={String(safety.financialApplyEnabled)} · WalletMutByUs=false · Ledger=false ·
             PayrollExec=false
-          </div>
-        )}
-
-        {cols && (
-          <div className="text-xs border border-amber-500/40 rounded-lg p-2 bg-amber-950/80 text-amber-100">
-            REQUESTED ← {cols.requested} · ACTUAL ← {cols.actual}
           </div>
         )}
 
@@ -148,99 +100,9 @@ export default function EquipmentActualReconcilePage() {
         </div>
 
         <div className="rounded-xl border border-white/15 bg-[#12182B] p-4 space-y-3 text-[#EAF0FF]">
-          <h2 className="font-semibold text-[#EAF0FF]">رفع ملف محفظة/رواتب Talabat (خميس/جمعة)</h2>
-          <p className="text-xs text-[rgba(234,240,255,0.7)]">
-            يقرأ Rider ID + 3Pl Internal Deductions + Applaied Deduction on Wallet، يطبّق الفعلي فقط على
-            العهدة والـ REQUEST، ثم <strong className="text-[#EAF0FF]">يجهّز تلقائياً طلبات استقطاع الدورة التالية</strong> للمتبقي
-            (open remainder / القسط التالي). لا ينفّذ خصم محفظة من الداشبورد (FA OFF).
-          </p>
-          <div className="grid md:grid-cols-2 gap-3">
-            <label className="text-sm text-[#EAF0FF]">
-              ملف Excel
-              <input
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                className="block mt-1 text-sm text-[#EAF0FF]"
-                onChange={(e) => setWalletFile(e.target.files?.[0] || null)}
-              />
-            </label>
-            <label className="text-sm text-[#EAF0FF]">
-              cycleId (دورة الطلب)
-              <input
-                className="block w-full rounded-md border border-white/25 bg-[#0B1020] text-[#EAF0FF] px-2 py-1.5 mt-1 placeholder:text-white/40"
-                value={walletCycleId}
-                onChange={(e) => setWalletCycleId(e.target.value)}
-                placeholder="معرّف دورة القبض"
-              />
-            </label>
-          </div>
-          <label className="text-sm flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={walletConfirm}
-              onChange={(e) => setWalletConfirm(e.target.checked)}
-            />
-            أؤكد أن الملف نتيجة خارجية من Talabat (Applaied = الفعلي)
-          </label>
-          <button
-            type="button"
-            className="px-4 py-2 rounded bg-emerald-800 text-white text-sm disabled:opacity-50"
-            disabled={
-              walletImport.isPending || !walletConfirm || !walletFile || !walletCycleId.trim()
-            }
-            onClick={() => {
-              setWalletMsg(null);
-              walletImport.mutate();
-            }}
-          >
-            استيراد ومطابقة المحفظة
-          </button>
-          {walletMsg && <p className="text-sm text-[rgba(234,240,255,0.85)]">{walletMsg}</p>}
-          {walletResult?.exceptions && walletResult.exceptions.length > 0 && (
-            <div className="border border-rose-400/50 bg-rose-950/80 rounded-lg p-2 text-sm text-rose-100">
-              <div className="font-semibold mb-1">استثناءات (FAIL CLOSED)</div>
-              <ul className="list-disc pr-5 space-y-1">
-                {walletResult.exceptions.map((e, i) => (
-                  <li key={i}>
-                    {String(e.riderId || '—')}: {String(e.code)} — {String(e.message)}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {walletResult?.nextCyclePrep && walletResult.nextCyclePrep.length > 0 && (
-            <div className="border border-white/15 rounded-lg p-2 text-sm overflow-x-auto bg-[#0B1020]">
-              <div className="font-semibold mb-1 text-[#EAF0FF]">
-                تحضير الدورة التالية (REQUEST على الاستقطاعات — جاهز للقبض القادم)
-              </div>
-              <table className="min-w-full text-xs text-[#EAF0FF]">
-                <thead>
-                  <tr className="text-right bg-[#1C2440]">
-                    <th className="p-1 font-semibold">Rider</th>
-                    <th className="p-1 font-semibold">Outstanding</th>
-                    <th className="p-1 font-semibold">Next Expected</th>
-                    <th className="p-1 font-semibold">Outcome</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {walletResult.nextCyclePrep.map((n, i) => (
-                    <tr key={i} className="border-t border-white/10">
-                      <td className="p-1">{String(n.riderCode)}</td>
-                      <td className="p-1">
-                        {formatMilliemesAsEgp(Number(n.outstandingMilli) || 0)}
-                      </td>
-                      <td className="p-1">
-                        {formatMilliemesAsEgp(Number(n.nextExpectedMilli) || 0)}
-                      </td>
-                      <td className="p-1">
-                        {String(n.outcome)} ({String(n.reason)})
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <h2 className="font-semibold">مراجعة ملف خصومات طلبات الفعلية</h2>
+          <p className="text-sm">ارفع ملف الاستقطاعات المرسل وملف المحفظة لمراجعة المبالغ وتوزيع الخصم لكل سبب. قسط المعدات يدخله المشرف يدويًا.</p>
+          <Link href="/admin/equipment-v2-dry-run" className="text-cyan-300 underline">فتح مراجعة الاستقطاعات</Link>
         </div>
 
         <div className="rounded-xl border border-white/15 bg-[#12182B] p-4 space-y-3 text-[#EAF0FF]">

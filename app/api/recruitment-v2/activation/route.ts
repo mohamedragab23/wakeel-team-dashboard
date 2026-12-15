@@ -1,3 +1,4 @@
+import { requireManagerOrAdmin } from '@/lib/recruitmentV2/managerAccess';
 /**
  * Recruitment V2 — activation API (Phase 3).
  *
@@ -18,9 +19,6 @@
  * Role: recruitment_manager (scoped) or admin.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { extractBearerToken } from '@/lib/requestAuth';
-import { verifyToken } from '@/lib/auth';
-import { assertRecruitmentApiAccess } from '@/lib/recruitment/recruitmentAuth';
 import {
   ACTIVATION_STATUS_VALUE,
   getMohamedUserId,
@@ -34,36 +32,19 @@ import { addDaysIso } from '@/lib/recruitmentV2/dates';
 import {
   buildFunnelEvent,
   buildNotificationRow,
-  buildPendingDistributionNotificationRow,
 } from '@/lib/recruitmentV2/funnel';
 import { canManagerAccessCandidate } from '@/lib/recruitmentV2/roles';
 import { findActivatedRiderCode } from '@/lib/recruitmentV2/talabatActivated';
 import { getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
+import { ensurePendingNotification } from '@/lib/recruitmentV2/pendingNotification';
 import { resolveIntakeNotificationTarget } from '@/lib/recruitmentV2/roles';
 
 export const dynamic = 'force-dynamic';
 
-type Decoded = { role?: string; code?: string; name?: string; dataZone?: string };
 
 const GOVERNORATE_COL = 24;
 
-async function requireManagerOrAdmin(request: NextRequest): Promise<
-  | { ok: true; decoded: Decoded }
-  | { ok: false; response: NextResponse }
-> {
-  const token = extractBearerToken(request);
-  if (!token) {
-    return { ok: false, response: NextResponse.json({ success: false, error: 'غير مصرح' }, { status: 401 }) };
-  }
-  const decoded = verifyToken(token) as Decoded | null;
-  const denied = await assertRecruitmentApiAccess(decoded);
-  if (denied) return { ok: false, response: denied };
-  const role = decoded?.role ?? '';
-  if (role !== 'admin' && role !== 'recruitment_manager') {
-    return { ok: false, response: NextResponse.json({ success: false, error: 'مسئول التعيينات أو الأدمن فقط' }, { status: 403 }) };
-  }
-  return { ok: true, decoded: decoded as Decoded };
-}
+
 
 export async function POST(request: NextRequest) {
   const auth = await requireManagerOrAdmin(request);
@@ -127,6 +108,12 @@ export async function POST(request: NextRequest) {
       );
     }
     if (String(row[10] ?? '').trim() === ACTIVATION_STATUS_VALUE) {
+      if (!String(row[36] ?? '').trim() && String(row[40] ?? '').trim()) {
+        await ensurePendingNotification(store, {
+          candidateId, candidateName: String(row[1] ?? ''), riderCode: String(row[40] ?? ''),
+          governorate, adminId: getMohamedUserId(),
+        });
+      }
       return NextResponse.json(
         { success: false, error: 'المرشح مفعَّل بالفعل' },
         { status: 400 }
@@ -223,6 +210,13 @@ export async function POST(request: NextRequest) {
       })
     );
     // Notify the governorate's recruitment manager: rider ready for pickup.
+    await ensurePendingNotification(store, {
+        candidateId,
+        candidateName: fullName,
+        riderCode: confirmed.riderCode,
+        governorate,
+        adminId: getMohamedUserId(),
+    });
     const managers = await store.listManagers();
     const target = resolveIntakeNotificationTarget(managers, governorate);
     await store.appendNotificationRow(
@@ -237,15 +231,6 @@ export async function POST(request: NextRequest) {
     // supervisor yet) — notify Mohamed (admin) so he decides the
     // supervisor; the decision itself is recorded by the distribution
     // route (candidate cols 36/37/38 + funnel event).
-    await store.appendNotificationRow(
-      buildPendingDistributionNotificationRow({
-        candidateName: fullName,
-        riderCode: confirmed.riderCode,
-        governorate,
-        mohamedUserId: getMohamedUserId(),
-        createdAtIso: nowIso,
-      })
-    );
     return NextResponse.json({
       success: true,
       data: {

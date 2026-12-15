@@ -21,6 +21,8 @@ import {
 import { isNewFinalAssignment } from '@/lib/recruitment/phaseB';
 import { buildRiderRow } from '@/lib/recruitmentV2/riders';
 import { getRecruitmentV2Store } from '@/lib/recruitmentV2/store';
+import { getMohamedUserId } from '@/lib/recruitmentV2/config';
+import { ensurePendingNotification } from '@/lib/recruitmentV2/pendingNotification';
 import { isRecruitmentV2Enabled } from '@/lib/srs014Flags';
 import { appendAuditLog } from '@/lib/auditLog';
 
@@ -269,6 +271,15 @@ export async function PUT(request: NextRequest, ctx: RouteCtx) {
     const updated = await updateCandidate(id, patch, actor);
     if (!updated) {
       return NextResponse.json({ success: false, error: 'المرشح غير موجود' }, { status: 404 });
+    }
+
+    if (v2On && patch.activationStatus === 'مفعل - تم القبول' &&
+        updated.activationStatus === 'مفعل - تم القبول' &&
+        !updated.finalAssignedSupervisorCode && updated.riderCode) {
+      await ensurePendingNotification(getRecruitmentV2Store(), {
+        candidateId: id, candidateName: updated.fullName, riderCode: updated.riderCode,
+        governorate: updated.governorate, adminId: getMohamedUserId(),
+      });
     }
 
     if (

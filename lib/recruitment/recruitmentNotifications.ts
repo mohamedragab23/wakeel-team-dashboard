@@ -1,7 +1,7 @@
 /**
  * إشعارات داخل الداشبورد لمسؤولي التعيين
  */
-import { appendToSheet, getSheetData, updateSheetRow } from '@/lib/googleSheets';
+import { appendToSheet, getSheetDataOrThrow, updateSheetRow } from '@/lib/googleSheets';
 import type { RecruitmentNotification } from './types';
 import { NOTIFICATION_HEADERS, SHEET_NOTIFICATIONS } from './types';
 
@@ -23,13 +23,7 @@ export async function listNotifications(
   userCode: string,
   role: string
 ): Promise<RecruitmentNotification[]> {
-  let data: unknown[][] = [];
-  try {
-    data = await getSheetData(SHEET_NOTIFICATIONS, false);
-  } catch {
-    return [];
-  }
-
+  const data = await getSheetDataOrThrow(SHEET_NOTIFICATIONS, false);
   const out: RecruitmentNotification[] = [];
   const start = data.length > 0 && String(data[0][0] ?? '').toLowerCase() === 'id' ? 1 : 0;
 
@@ -54,13 +48,16 @@ export async function listNotifications(
   return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export async function markNotificationRead(notificationId: string): Promise<boolean> {
-  const data = await getSheetData(SHEET_NOTIFICATIONS, false);
+export async function markNotificationRead(notificationId: string, code: string, role: string): Promise<boolean> {
+  const data = await getSheetDataOrThrow(SHEET_NOTIFICATIONS, false);
   const start = data.length > 0 && String(data[0][0] ?? '').toLowerCase() === 'id' ? 1 : 0;
 
   for (let i = start; i < data.length; i++) {
     if (String(data[i][0] ?? '').trim() === notificationId) {
       const row = [...data[i]];
+      const target = String(row[2] ?? '').trim();
+      const type = String(row[1] ?? '').trim();
+      if ((target && target !== code) || (type && type !== role && type !== 'recruitment_manager')) return false;
       row[4] = 'true';
       return updateSheetRow(SHEET_NOTIFICATIONS, i + 1, row);
     }

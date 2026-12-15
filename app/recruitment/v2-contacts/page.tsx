@@ -10,6 +10,7 @@ type IntakeRow = {
   phone: string;
   governorate: string;
   sourceGirl: string;
+  sourceGirlName: string;
   adId: string;
   papersStatus: string;
   appointmentStatus: string;
@@ -31,6 +32,7 @@ function displayPhone(phone: string): string {
 
 export default function ManagerContactsPage() {
   const [rows, setRows] = useState<IntakeRow[]>([]);
+  const [girlTotals, setGirlTotals] = useState<Array<{ code: string; name: string; count: number }>>([]);
   const [governorate, setGovernorate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -47,6 +49,7 @@ export default function ManagerContactsPage() {
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'تعذر تحميل الإدخالات');
       setRows(json.data || []);
+      setGirlTotals(json.girlTotals || []);
       setGovernorate(json.governorate ?? null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'حدث خطأ');
@@ -92,6 +95,7 @@ export default function ManagerContactsPage() {
 
   if (loading) return <p>جاري التحميل…</p>;
 
+
   return (
     <div dir="rtl" lang="ar" className="space-y-4">
       <p className="text-sm opacity-70">
@@ -99,6 +103,16 @@ export default function ManagerContactsPage() {
       </p>
       {error ? <div className="rounded-lg bg-red-900/40 border border-red-500/40 p-3 text-sm">{error}</div> : null}
       {okMsg ? <div className="rounded-lg bg-emerald-900/40 border border-emerald-500/40 p-3 text-sm">{okMsg}</div> : null}
+      {girlTotals.length > 0 && (
+        <section className="rounded-xl border border-white/10 p-4 text-sm">
+          <h2 className="font-bold mb-2">كل المتقدمين المسجلين حسب موظفة الإعلانات (يشمل المؤرشفين)</h2>
+          <ul className="flex flex-wrap gap-3">
+            {girlTotals.map((item) => (
+              <li key={item.code}>{item.name} ({item.code}): <b>{item.count}</b></li>
+            ))}
+          </ul>
+        </section>
+      )}
       {rows.length === 0 ? (
         <p className="text-sm opacity-70">مفيش إدخالات جديدة في محافظتك.</p>
       ) : (
@@ -111,6 +125,8 @@ export default function ManagerContactsPage() {
               </div>
               <div className="text-sm opacity-70">
                 {row.governorate}
+                {' — مصدر البيانات: '}
+                {row.sourceGirl ? `${row.sourceGirlName || row.sourceGirl} (${row.sourceGirl})` : 'إدخال من المكتب / غير مسجل'}
                 {row.adId ? ` — إعلان: ${row.adId}` : ''}
                 {' — الورق: '}
                 {row.papersStatus === 'complete' ? 'مكتمل' : 'غير مكتمل'}

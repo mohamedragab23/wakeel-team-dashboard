@@ -46,7 +46,9 @@ export async function PATCH(request: NextRequest) {
     if (!id) {
       return NextResponse.json({ success: false, error: 'معرف الإشعار مطلوب' }, { status: 400 });
     }
-    await markNotificationRead(id);
+    if (!await markNotificationRead(id, String(decoded.code ?? ''), String(decoded.role ?? ''))) {
+      return NextResponse.json({success:false,error:'تعذر تحديث الإشعار'}, {status:409});
+    }
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'حدث خطأ';
