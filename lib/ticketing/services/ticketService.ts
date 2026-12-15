@@ -4,6 +4,7 @@ import { getTicketingSql } from '@/lib/ticketing/db/client';
 import { appendTicketAudit } from '@/lib/ticketing/services/auditService';
 import { stageTicketAttachment, type TicketUpload } from '@/lib/ticketing/services/attachmentService';
 import { notifyTicketEvent } from '@/lib/ticketing/services/notificationService';
+import { retryTransientConnection, ticketRequestFingerprint, TicketRequestConflict } from '@/lib/ticketing/requestReliability';
 import type {
   Actor,
   TicketCommentRow,
@@ -78,21 +79,27 @@ function slaDueHours(priority: string): number {
   }
 }
 
-export async function createTicket(input: CreateInput, actor: Actor, files: TicketUpload[] = []): Promise<TicketRow> {
-  const ticketId = randomUUID();
-  const payload = buildPayload(input);
+type TicketCreateDependencies = {
+  getSql: typeof getTicketingSql;
+  stageAttachment: typeof stageTicketAttachment;
+};
+
+export async function createTicketRecord(
+  input: CreateInput, actor: Actor, files: TicketUpload[] = [], requestId?: string,
+  deps: TicketCreateDependencies = {getSql:getTicketingSql, stageAttachment:stageTicketAttachment}
+): Promise<{ticket:TicketRow;created:boolean}> {
+  const ticketId = requestId || randomUUID();
+  const fingerprint = ticketRequestFingerprint(input, actor.code, files);
+  const payload = {...buildPayload(input), __requestFingerprint:fingerprint};
   const subject = deriveSubject(input);
   const description = deriveDescription(input);
   const priority = 'normal';
 
-  const staged: Awaited<ReturnType<typeof stageTicketAttachment>>[] = [];
-  let ticket: TicketRow;
-  try {
-    for (const file of files) {
-      staged.push(await stageTicketAttachment({ ticketId, file, uploadedByCode: actor.code }));
-    }
-
-    ticket = await getTicketingSql().begin(async (sql) => {
+  const result = await retryTransientConnection(async () => {
+    const staged: Awaited<ReturnType<typeof stageTicketAttachment>>[] = [];
+    let transactionCallbackFinished = false;
+    try {
+      return await deps.getSql().begin(async (sql) => {
       const [row] = await sql`
           INSERT INTO tickets (
             id, type, status, priority, zone, supervisor_code, supervisor_name,
@@ -110,6 +117,7 @@ export async function createTicket(input: CreateInput, actor: Actor, files: Tick
             ${JSON.stringify(payload)}::jsonb,
             NOW() + (${slaDueHours(priority)}::int * INTERVAL '1 hour')
           )
+          ON CONFLICT (id) DO NOTHING
           RETURNING
             id::text,
             ticket_number AS "ticketNumber",
@@ -124,7 +132,27 @@ export async function createTicket(input: CreateInput, actor: Actor, files: Tick
             assigned_admin_code AS "assignedAdminCode"
         `;
 
-      for (const attachment of staged) await attachment.insert(sql);
+      if (!row) {
+        const [existing] = await sql`
+          SELECT id::text, ticket_number AS "ticketNumber", type, status, priority, zone,
+            supervisor_code AS "supervisorCode", supervisor_name AS "supervisorName",
+            subject, description, payload, created_at::text AS "createdAt", updated_at::text AS "updatedAt",
+            closed_at::text AS "closedAt", sla_due_at::text AS "slaDueAt", assigned_admin_code AS "assignedAdminCode"
+          FROM tickets WHERE id = ${ticketId}::uuid
+        `;
+        if (!existing) throw new Error('ticket_request_lookup_failed');
+        const previous = mapTicket(existing as Record<string, unknown>);
+        if (previous.supervisorCode !== actor.code || previous.payload.__requestFingerprint !== fingerprint) {
+          throw new TicketRequestConflict();
+        }
+        transactionCallbackFinished = true;
+        return { ticket:previous, created:false };
+      }
+      for (const file of files) {
+        const attachment = await deps.stageAttachment({ticketId,file,uploadedByCode:actor.code});
+        staged.push(attachment);
+        await attachment.insert(sql);
+      }
       await appendTicketAudit({
         ticketId,
         actor,
@@ -132,35 +160,39 @@ export async function createTicket(input: CreateInput, actor: Actor, files: Tick
         toStatus: 'new',
         metadata: { type: input.type },
       }, sql);
-      return mapTicket(row as Record<string, unknown>);
-    });
-  } catch (error) {
-    await Promise.all(staged.map((attachment) => attachment.discard()));
-    throw error;
-  }
+      const created = mapTicket(row as Record<string, unknown>);
+      await sql`
+        INSERT INTO ticket_notifications (recipient_role, recipient_code, ticket_id, event_type, message)
+        VALUES ('admin', '*', ${ticketId}::uuid, 'ticket_created', ${`طلب جديد #${created.ticketNumber} من ${created.supervisorName}`})
+      `;
+      transactionCallbackFinished = true;
+      return {ticket:created, created:true};
+      });
+    } catch (error) {
+      // Once COMMIT has been requested, a dropped connection leaves its outcome
+      // uncertain. Keep staged files so a committed ticket never loses them.
+      if (!transactionCallbackFinished) await Promise.all(staged.map(attachment=>attachment.discard()));
+      throw error;
+    }
+  });
+  return result;
+}
 
-  await notifyTicketEvent({
-    ticketId: ticket.id,
-    ticketNumber: ticket.ticketNumber,
-    supervisorCode: ticket.supervisorCode,
-    supervisorName: ticket.supervisorName,
-    eventType: 'ticket_created',
-    message: `طلب جديد #${ticket.ticketNumber} من ${ticket.supervisorName}`,
-    notifyAdmin: true,
-  }).catch((error) => console.error('[ticketing] Failed to notify after ticket creation', error));
+export async function createTicket(input: CreateInput, actor: Actor, files: TicketUpload[] = [], requestId?: string): Promise<TicketRow> {
+  const result = await createTicketRecord(input,actor,files,requestId);
+  const ticket = result.ticket;
+  if (!result.created) return ticket;
 
   // إشعار الإدمن عبر Telegram
-  const { sendAdminTelegramNotificationSafe } = await import('@/lib/adminTelegramNotifier');
   const baseUrl = getAppBaseUrl();
-  
-  sendAdminTelegramNotificationSafe({
+  void import('@/lib/adminTelegramNotifier').then(({sendAdminTelegramNotificationSafe}) => sendAdminTelegramNotificationSafe({
     type: 'new_ticket',
     ticketType: input.type,
     supervisorName: actor.name,
     supervisorCode: actor.code,
     priority: 'medium',
     url: `${baseUrl}/ticketing/admin`,
-  }).catch((error) => {
+  })).catch((error) => {
     console.error('[TicketService] Failed to send Telegram notification:', error);
   });
 
