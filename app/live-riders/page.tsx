@@ -112,7 +112,7 @@ export default function LiveRidersPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-[#EAF0FF]">العمليات المباشرة — Live 3PL</h1>
-            <p className="text-sm text-[rgba(234,240,255,0.6)] mt-1">بيانات مباشرة من طلبات، تُحدَّث تلقائياً كل دقيقة تقريباً</p>
+            <p className="text-sm text-[rgba(234,240,255,0.6)] mt-1">بيانات من آخر مزامنة Rooster؛ يتم تحديث العرض تلقائياً كل 20 ثانية</p>
           </div>
           <div className="flex items-center gap-2 text-xs text-[rgba(234,240,255,0.6)]">
             {isFetching && <Badge variant="info">جارِ التحديث…</Badge>}
@@ -120,7 +120,11 @@ export default function LiveRidersPage() {
             {data?.lastSyncAt && (
               <span>آخر مزامنة: {new Date(data.lastSyncAt).toLocaleTimeString('ar-EG')}</span>
             )}
-            <span>· آخر عرض منذ {secondsSinceRefresh} ثانية</span>
+            {dataUpdatedAt > 0 ? (
+              <span>· آخر عرض منذ {secondsSinceRefresh} ثانية</span>
+            ) : (
+              <span>· لم يصل تحديث ناجح بعد</span>
+            )}
           </div>
         </div>
 
