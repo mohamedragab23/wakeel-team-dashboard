@@ -111,6 +111,12 @@ export async function GET(request: NextRequest) {
 
     const cityId = getRoosterLiveCityId();
     const snapshot = await getLiveRidersSnapshot(cityId);
+    if (!snapshot) {
+      return NextResponse.json(
+        { success: false, error: 'اتصال روستر متوقف حاليًا ولا توجد بيانات محفوظة. الأرقام غير متاحة حتى تعود المزامنة.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
 
     const liveByNormalizedId = new Map<string, LiveRider>();
     for (const lr of snapshot?.riders ?? []) {

@@ -138,6 +138,14 @@ export default function LiveRidersPage() {
           </Card>
         )}
 
+        {data?.stale && !isLoading && !isError && (
+          <Card>
+            <div className="text-center text-amber-300">
+              اتصال روستر متأخر. الأرقام أدناه من آخر مزامنة محفوظة وليست حالة مباشرة؛ لا تستخدمها لاتخاذ قرار تشغيل لحظي.
+            </div>
+          </Card>
+        )}
+
         {!isLoading && !isError && data && (
           <>
             {/* Admin view mode toggle */}
