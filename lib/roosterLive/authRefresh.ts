@@ -333,10 +333,17 @@ export async function smartRefreshRoosterAuth(
     // automatically from Gmail. Skipped entirely (fast fail) unless both
     // ROOSTER_OKTA_USERNAME/PASSWORD and the Gmail OAuth vars are set.
     if (!isFullAuthRecoveryConfigured()) {
+      const missing = [
+        !process.env.ROOSTER_OKTA_USERNAME?.trim() && 'ROOSTER_OKTA_USERNAME',
+        !process.env.ROOSTER_OKTA_PASSWORD?.trim() && 'ROOSTER_OKTA_PASSWORD',
+        !process.env.GMAIL_IMAP_USER?.trim() && 'GMAIL_IMAP_USER',
+        !process.env.GMAIL_IMAP_PASSWORD?.trim() && 'GMAIL_IMAP_PASSWORD',
+      ].filter((name): name is string => Boolean(name));
+      logStructured('error', 'rooster_full_recovery_not_configured', { missing });
       return {
         headers: null,
         healedViaDeepSessionRefresh: false,
-        failureReason: sessionResult.reason,
+        failureReason: `full_recovery_not_configured:${missing.join(',')}`,
       };
     }
 

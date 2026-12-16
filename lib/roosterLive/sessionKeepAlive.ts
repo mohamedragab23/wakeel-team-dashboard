@@ -134,7 +134,7 @@ export async function silentlyRefreshRoosterSession(params: {
         cache: 'no-store',
       });
     } catch (err: any) {
-      logStructured('error', 'rooster_session_refresh_network_error', { hop, url, error: err?.message });
+      logStructured('error', 'rooster_session_refresh_network_error', { hop, url: url.split(/[?#]/)[0], error: err?.message });
       return { success: false, reason: `network_error: ${err?.message || String(err)}` };
     }
 
@@ -172,7 +172,7 @@ export async function silentlyRefreshRoosterSession(params: {
   }
 
   if (lastHtml && looksLikeLoginForm(lastHtml)) {
-    logStructured('warn', 'rooster_session_refresh_hit_login_form', { finalUrl: url });
+    logStructured('warn', 'rooster_session_refresh_hit_login_form', { finalUrl: url.split(/[?#]/)[0] });
     return { success: false, reason: 'okta_login_form_required' };
   }
 
@@ -181,6 +181,6 @@ export async function silentlyRefreshRoosterSession(params: {
     return { success: false, reason: 'no_cf_authorization_after_refresh' };
   }
 
-  logStructured('info', 'rooster_session_refresh_ok', { finalUrl: url });
+  logStructured('info', 'rooster_session_refresh_ok', { finalUrl: url.split(/[?#]/)[0] });
   return { success: true, appCookieHeader: refreshedAppCookie };
 }
