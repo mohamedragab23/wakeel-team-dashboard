@@ -836,7 +836,21 @@ export default function ShiftsPage() {
                             <p>حجز صالح {supervisorReview.filter(r=>r.sessions>0).length} طيار • اشتغل Evaluated {supervisorReview.filter(r=>r.evaluated_sessions>0).length} • لسه هيفتح {supervisorReview.filter(r=>r.future_sessions>0).length} • لديه Published لم يُقيَّم {supervisorReview.filter(r=>r.published_sessions>0).length}</p>
                             <p>غياب No-Show {supervisorReview.filter(r=>r.no_show_sessions>0).length} طيار في {supervisorReview.reduce((n,r)=>n+r.no_show_sessions,0)} شفت • حجز {supervisorReview.reduce((n,r)=>n+r.booked_hours,0).toFixed(2)} ساعة • تنفيذ {supervisorReview.reduce((n,r)=>n+r.actual_hours,0).toFixed(2)} ساعة</p>
                             <p>قد يظهر الطيار في أكثر من فئة عندما يكون لديه عدة شفتات. الشفت العابر لليوم محسوب بقدر الجزء داخل اليوم.</p>
-                            <div className="overflow-auto max-h-80"><table className="w-full text-right"><thead><tr>{['الكود','الطيار','حجز ساعة','تنفيذ ساعة','Evaluated','Published','No-Show'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{supervisorReview.map(r=><tr key={r.employee_id} className="border-t border-white/10">{[r.employee_id,nameById.get(r.employee_id)||'—',r.booked_hours.toFixed(2),r.actual_hours.toFixed(2),r.evaluated_sessions,r.published_sessions,r.no_show_sessions].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>
+                            <SupervisorTableSection
+                              title="تفاصيل ساعات الطيارين"
+                              fileNameBase={`shifts-review-${safeFilePart(activeScope)}-${safeFilePart(sup)}`}
+                              sheetName="review"
+                              exportDisabled={supervisorReview.length === 0}
+                              getExportRows={() => supervisorReview.map(r=>({
+                                'الكود':r.employee_id, 'الطيار':nameById.get(r.employee_id)||'—',
+                                'حجز ساعة':r.booked_hours, 'تنفيذ ساعة':r.actual_hours,
+                                'ساعات مخططة متبقية':r.remaining_booked_hours,
+                                'شفتات مستقبلية':r.future_sessions, 'أقرب شفت':r.next_published_start||'—',
+                                'Evaluated':r.evaluated_sessions, 'Published':r.published_sessions, 'No-Show':r.no_show_sessions,
+                              }))}
+                            >
+                              <div className="overflow-auto max-h-80"><table className="w-full text-right"><thead><tr>{['الكود','الطيار','حجز ساعة','تنفيذ ساعة','متبقي ساعة','شفتات مستقبلية','أقرب شفت','Evaluated','Published','No-Show'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{supervisorReview.map(r=><tr key={r.employee_id} className="border-t border-white/10">{[r.employee_id,nameById.get(r.employee_id)||'—',r.booked_hours.toFixed(2),r.actual_hours.toFixed(2),r.remaining_booked_hours.toFixed(2),r.future_sessions,r.next_published_start||'—',r.evaluated_sessions,r.published_sessions,r.no_show_sessions].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>
+                            </SupervisorTableSection>
                           </div> : <p role="alert">تفاصيل الريفيو غير متاحة لعدم اكتمال الأعمدة المطلوبة.</p>}
                           <div className="grid gap-3 sm:grid-cols-4">
                             <Card className="p-4">

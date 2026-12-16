@@ -11,7 +11,7 @@ export function sanitizeFilename(name: string): string {
 
 export function validateUpload(file: { name: string; type: string; size: number }): string | null {
   if (file.size <= 0) return 'ملف فارغ';
-  if (file.size > MAX_ATTACHMENT_BYTES) return 'الحد الأقصى 20 ميجابايت لكل ملف';
+  if (file.size > MAX_ATTACHMENT_BYTES) return 'الحد الأقصى 16 ميجابايت لكل ملف';
   const mime = file.type.toLowerCase() || guessMime(file.name);
   if (!ALLOWED_ATTACHMENT_MIME.has(mime)) {
     return 'نوع الملف غير مسموح (PDF, PNG, JPG فقط)';

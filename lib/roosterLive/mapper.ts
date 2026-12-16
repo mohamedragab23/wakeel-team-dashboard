@@ -86,14 +86,19 @@ const FIELD_CANDIDATES = {
   zone: ['starting_point.name', 'zone.name', 'zone', 'area', 'startingPoint', 'starting_point'],
 } as const;
 
-/** Best-effort status bucket from Talabat's free-text state + breaks/late signals. */
-function classifyStatusBucket(rawState: string, breaksCount: number, lateTimeSeconds: number): LiveRiderStatusBucket {
+/**
+ * The Talabat Live screen's rider state is the current state; break counters
+ * and durations are cumulative for the shift. Never let a past break override
+ * a rider who is currently working (or offline).
+ */
+function classifyStatusBucket(rawState: string, lateTimeSeconds: number): LiveRiderStatusBucket {
   const s = rawState.trim().toLowerCase();
   if (!s) return 'unknown';
-  if (lateTimeSeconds > 0) return 'late';
-  if (s === 'break' || breaksCount > 0) return 'on_break';
-  if (s === 'working' || /working|active|online|busy|delivering/.test(s)) return 'online';
+  if (s === 'break' || /on.?break|break|rest|pause|استراحة|راحة/.test(s)) return 'on_break';
+  if (s === 'busy' || /busy/.test(s)) return 'busy';
+  if (s === 'working' || /working|active|online|delivering/.test(s)) return 'online';
   if (/ending|offline|inactive|logged.?out/.test(s)) return 'offline';
+  if (lateTimeSeconds > 0) return 'late';
   return 'unknown';
 }
 
@@ -118,7 +123,7 @@ export function mapRawRoosterLiveRider(row: RawRider, lastSyncAt: string): LiveR
     riderId: String(riderId).trim(),
     riderName: String(pick(row, FIELD_CANDIDATES.riderName) ?? '').trim(),
     riderState: rawState,
-    statusBucket: classifyStatusBucket(rawState, breaksCount, lateTimeSeconds),
+    statusBucket: classifyStatusBucket(rawState, lateTimeSeconds),
     walletBalance: toNumber(pick(row, FIELD_CANDIDATES.walletBalance), 0),
     breaksCount,
     breakTimeSeconds: toSeconds(pick(row, FIELD_CANDIDATES.breakTime)),

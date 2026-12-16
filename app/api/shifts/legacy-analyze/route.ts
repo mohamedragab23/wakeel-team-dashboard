@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
       const allowedCodes = await getSupervisorCodesInAdminDataScope(
         decoded as Parameters<typeof getSupervisorCodesInAdminDataScope>[0]
       );
-      if (allowedCodes && allowedCodes.size > 0) {
+      if (allowedCodes) {
         const sups = await getAllSupervisors(false);
         const labels = new Set<string>();
         for (const s of sups) {

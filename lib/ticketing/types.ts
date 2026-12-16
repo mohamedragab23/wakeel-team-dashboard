@@ -72,7 +72,8 @@ export const ALLOWED_ATTACHMENT_MIME = new Set([
   'image/jpg',
 ]);
 
-export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+// The PostgreSQL fallback accepts at most 16 MiB per object.
+export const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024;
 
 export type OrderIssuePayload = {
   riderId?: string;

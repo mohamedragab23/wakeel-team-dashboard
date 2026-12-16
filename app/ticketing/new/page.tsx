@@ -1,8 +1,9 @@
 'use client';
 
 import { authFetch } from '@/lib/authFetch';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { getStoredUser } from '@/lib/clientSession';
 import {
   ORDER_ISSUE_CATEGORIES,
   ORDER_ISSUE_CATEGORY_LABELS_AR,
@@ -18,8 +19,52 @@ export default function NewTicketPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [files, setFiles] = useState<FileList | null>(null);
+  const [restoredFileCount, setRestoredFileCount] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [draftAvailable, setDraftAvailable] = useState(false);
+  const requestId = useRef('');
+  const draftKey = useRef('');
 
   const [fields, setFields] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    async function initialize() {
+    let user = getStoredUser();
+    if (!user?.code) {
+      try {
+        const response = await authFetch('/api/auth/verify');
+        if (response.ok) user = await response.json();
+      } catch { /* The form can still be filled while authentication recovers. */ }
+    }
+    if (cancelled) return;
+    draftKey.current = user?.code ? `ticket-draft:${user.role || ''}:${user.code}` : '';
+    try {
+      const draft = draftKey.current ? JSON.parse(sessionStorage.getItem(draftKey.current) || 'null') : null;
+      if (draft && TICKET_TYPES.includes(draft.type)) {
+        setType(draft.type);
+        if (typeof draft.zone === 'string') setZone(draft.zone);
+        if (draft.fields && typeof draft.fields === 'object' && !Array.isArray(draft.fields)) {
+          setFields(Object.fromEntries(Object.entries(draft.fields).filter(([,value]) => typeof value === 'string')) as Record<string,string>);
+        }
+        if (typeof draft.requestId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(draft.requestId)) requestId.current = draft.requestId;
+        if (Number.isInteger(draft.fileCount) && draft.fileCount > 0) setRestoredFileCount(draft.fileCount);
+      }
+    } catch { /* A disabled or damaged session store must not block the form. */ }
+    if (!requestId.current) requestId.current = crypto.randomUUID();
+    setReady(true);
+    }
+    void initialize();
+    return () => {cancelled = true;};
+  }, []);
+
+  useEffect(() => {
+    if (!ready || !draftKey.current) return;
+    try {
+      sessionStorage.setItem(draftKey.current, JSON.stringify({type,zone,fields,requestId:requestId.current,fileCount:restoredFileCount || files?.length || 0}));
+      setDraftAvailable(true);
+    } catch { setDraftAvailable(false); }
+  }, [ready,type,zone,fields,files,restoredFileCount]);
 
   const setField = (k: string, v: string) => setFields((f) => ({ ...f, [k]: v }));
 
@@ -38,6 +83,9 @@ export default function NewTicketPage() {
       if (type === 'general_request' && (!fields.subject || !fields.description)) {
         throw new Error('الموضوع والوصف مطلوبان');
       }
+      if (restoredFileCount > 0 && files?.length !== restoredFileCount) {
+        throw new Error(`أعد اختيار المرفقات وعددها ${restoredFileCount} قبل الإرسال؛ المتصفح لا يحتفظ بالملفات بعد تحديث الصفحة.`);
+      }
 
       const form = new FormData();
       form.append('data', JSON.stringify(payload));
@@ -47,9 +95,11 @@ export default function NewTicketPage() {
 
       const res = await authFetch('/api/ticketing', {
         method: 'POST',
+        headers: {'Idempotency-Key':requestId.current},
         body: form });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'فشل الإرسال');
+      try { if (draftKey.current) sessionStorage.removeItem(draftKey.current); } catch { /* ignore */ }
       router.push(`/ticketing/${json.data.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطأ');
@@ -147,7 +197,7 @@ export default function NewTicketPage() {
       )}
 
       <label className="block text-sm">
-        مرفقات (PDF, PNG, JPG — حتى 20MB لكل ملف)
+        مرفقات (PDF, PNG, JPG — حتى 16MB لكل ملف)
         <input
           type="file"
           multiple
@@ -157,11 +207,13 @@ export default function NewTicketPage() {
         />
       </label>
 
+      {draftAvailable ? <p className="text-xs text-slate-400">تُحفظ بيانات الطلب مؤقتًا في هذه الجلسة حتى الإرسال. بعد تحديث الصفحة أعد اختيار المرفقات.</p> : <p className="text-xs text-slate-400">لا تغلق الصفحة قبل إرسال الطلب؛ الحفظ المؤقت غير متاح حاليًا.</p>}
+
       {error && <p className="text-sm text-red-400">{error}</p>}
 
       <button
         type="submit"
-        disabled={loading}
+        disabled={loading || !ready}
         className="px-6 py-2 rounded-lg bg-gradient-to-l from-cyan-500 to-purple-500 text-black font-medium disabled:opacity-50"
       >
         {loading ? 'جاري الإرسال…' : 'إرسال الطلب'}

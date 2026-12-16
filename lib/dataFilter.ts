@@ -29,6 +29,14 @@ export function dailyPerformanceRowKey(dateStr: string, riderCode: string): stri
   return `${dateStr}|${normalizeRiderCodeForPerformance(riderCode)}`;
 }
 
+/** Preserve the calendar day in the server's local timezone. */
+export function formatDailySheetDate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 /**
  * Parse date cells from البيانات اليومية (shared: filter + salary aggregation).
  */
@@ -295,7 +303,7 @@ export async function aggregateSupervisorDailyPerformance(
     // Keep actual worked hours even when absence flag exists.
     const hours = hoursRaw;
     const orders = parseInt(row[6]?.toString() || '0') || 0;
-    const dateStr = normalizedRowDate.toISOString().split('T')[0];
+    const dateStr = formatDailySheetDate(normalizedRowDate);
 
     const rec: SupervisorDailyAggRecord = {
       date: dateStr,
@@ -574,7 +582,7 @@ export async function getSupervisorPerformanceFiltered(
         }
       }
 
-      const dateStr = normalizedRowDate.toISOString().split('T')[0];
+      const dateStr = formatDailySheetDate(normalizedRowDate);
       const absenceRaw = row[5]?.toString().trim() || 'لا';
       const hoursRaw = parseFloat(row[2]?.toString() || '0') || 0;
       // Keep actual worked hours even when absence flag exists.
@@ -597,7 +605,7 @@ export async function getSupervisorPerformanceFiltered(
 
     // Enhanced debug logging (always log for troubleshooting)
     console.log(`[Performance Filter] Supervisor: ${allRidersMode ? 'ALL' : supervisorCode}`);
-    console.log(`[Performance Filter] Date Range: ${normalizedStartDate?.toISOString().split('T')[0]} to ${normalizedEndDate?.toISOString().split('T')[0]}`);
+    console.log(`[Performance Filter] Date Range: ${normalizedStartDate ? formatDailySheetDate(normalizedStartDate) : 'n/a'} to ${normalizedEndDate ? formatDailySheetDate(normalizedEndDate) : 'n/a'}`);
     console.log(
       `[Performance Filter] Total rows in sheet: ${allData.length - 1}, Mode: ${allRidersMode ? 'all riders' : `assigned (${riderCodesExact?.size ?? 0} codes)`}`
     );
@@ -619,7 +627,7 @@ export async function getSupervisorPerformanceFiltered(
           const riderCodeRow = allData[i][1]?.toString().trim();
 
           if (sampleDate) {
-            const dateStr = sampleDate.toISOString().split('T')[0];
+            const dateStr = formatDailySheetDate(sampleDate);
             uniqueDates.add(dateStr);
 
             if (!allRidersMode && riderCodesExact && riderCodesNormalized) {

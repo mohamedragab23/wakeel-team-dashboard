@@ -15,6 +15,12 @@ commits may contain changes made after that baseline.
   `WakeelDashboard`.
 - `operations-scheduler.cjs` runs separately at the server root. Its state is
   stored under `private`, not in this repository.
+- `live-scheduler.cjs` runs through the `WakeelLiveScheduler` scheduled task.
+  It requests Rooster Live 3PL sync every minute after success. After a failed
+  request it retries after two minutes, then increases the delay for repeated
+  failures up to one hour. This checked-in copy matches the server file on
+  16 December 2026; the previous server file is saved as
+  `C:\WakeelServer\live-scheduler.cjs.bak-20261216`.
 - `recruitment-escalation-runner.ps1` runs separately through the existing
   `WakeelRecruitmentDistributionEscalation` scheduled task, every minute. The
   application handles the 30-minute and two-hour stages and duplicate checks.

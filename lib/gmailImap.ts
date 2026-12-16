@@ -70,7 +70,7 @@ export function describeImapError(err: any): string {
   if (/AUTHENTICATIONFAILED|authentication failed|Invalid credentials|LOGIN failed/i.test(raw)) {
     return (
       `gmail_imap_auth_failed — the App Password was revoked or is incorrect. ` +
-      'Fix: generate a new App Password at myaccount.google.com/apppasswords and update GMAIL_IMAP_PASSWORD in Vercel.'
+      'Fix: generate a new App Password at myaccount.google.com/apppasswords and update GMAIL_IMAP_PASSWORD in the protected server runtime configuration.'
     );
   }
   if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND/i.test(raw)) {
