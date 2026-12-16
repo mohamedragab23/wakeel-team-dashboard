@@ -15,7 +15,7 @@
  *    inactivity), performs a genuine Okta username/password + email-OTP
  *    login, reading the OTP automatically from Gmail (no human), then
  *    exchanges the resulting sessionToken for fresh cookies and retries (1).
- *    Only attempted if ROOSTER_OKTA_USERNAME/PASSWORD and the GMAIL_OAUTH_*
+ *    Only attempted if ROOSTER_OKTA_USERNAME/PASSWORD and GMAIL_IMAP_*
  *    vars are configured; otherwise this layer is skipped entirely (fast
  *    fail, same behavior as before SRS-012).
  *
@@ -182,7 +182,7 @@ async function reportFailureAndMaybeEscalate(reason: string): Promise<void> {
       `*آخر سبب فشل:* ${reason}\n\n` +
       `*ملاحظة:* النظام يحاول الإصلاح أوتوماتيك (بدون لصق كوكي يدوي). بعد انتهاء التهدئة هيرجع يحاول لوحده. ` +
       `راجع ` +
-      `ROOSTER_OKTA_* و GMAIL_IMAP_* على Vercel لو الفشل استمر.`,
+      `ROOSTER_OKTA_* و GMAIL_IMAP_* في C:\\WakeelServer\\runtime-config.json لو الفشل استمر.`,
     priority: 'high',
     url: `${process.env.NEXT_PUBLIC_APP_URL || ''}/live-riders`,
   });
@@ -271,7 +271,14 @@ async function runGuardedFullRecovery(
       return outcome;
     }
 
-    void setRoosterExportHeadersInSheet(stableFullyRecoveredCookie).catch(() => {});
+    try {
+      const persisted = await setRoosterExportHeadersInSheet(stableFullyRecoveredCookie);
+      if (!persisted) throw new Error('session_sheet_write_returned_false');
+    } catch (error: any) {
+      logStructured('error', 'rooster_full_recovery_persist_failed', {
+        error: error?.message || String(error),
+      });
+    }
 
     logStructured('info', 'rooster_live_full_recovery_ok', {
       message: 'Recovered from a fully-dead Okta SSO session automatically via login + Gmail OTP — zero human involvement.',
@@ -331,7 +338,7 @@ export async function smartRefreshRoosterAuth(
     // (not just CF_Authorization's own JWT). Fall back to Layer 3: a full
     // Okta username/password + email-OTP login, with the OTP read
     // automatically from Gmail. Skipped entirely (fast fail) unless both
-    // ROOSTER_OKTA_USERNAME/PASSWORD and the Gmail OAuth vars are set.
+    // ROOSTER_OKTA_USERNAME/PASSWORD and Gmail IMAP vars are set.
     if (!isFullAuthRecoveryConfigured()) {
       const missing = [
         !process.env.ROOSTER_OKTA_USERNAME?.trim() && 'ROOSTER_OKTA_USERNAME',
@@ -365,7 +372,14 @@ export async function smartRefreshRoosterAuth(
   // Persist the freshly recovered long-lived cookies (not the just-minted
   // dhh_token, which the browser rotates every ~1 min anyway) so the next
   // cold start / the hourly historical export job also pick it up.
-  void setRoosterExportHeadersInSheet(stableRefreshedCookie).catch(() => {});
+  try {
+    const persisted = await setRoosterExportHeadersInSheet(stableRefreshedCookie);
+    if (!persisted) throw new Error('session_sheet_write_returned_false');
+  } catch (error: any) {
+    logStructured('error', 'rooster_deep_refresh_persist_failed', {
+      error: error?.message || String(error),
+    });
+  }
 
   logStructured('info', 'rooster_live_deep_refresh_ok', {
     message: 'Recovered from expired CF_Authorization automatically via silent session replay.',
