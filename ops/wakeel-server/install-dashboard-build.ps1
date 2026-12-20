@@ -26,6 +26,38 @@ function Stop-Dashboard {
   } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
+function Test-LocalPortOpen {
+  $client = [Net.Sockets.TcpClient]::new()
+  try {
+    $connect = $client.BeginConnect('127.0.0.1', 3000, $null, $null)
+    if (-not $connect.AsyncWaitHandle.WaitOne(1000)) { return $false }
+    try { $client.EndConnect($connect); return $true } catch { return $false }
+  } finally { $client.Dispose() }
+}
+
+function Wait-DashboardStopped {
+  for ($i = 0; $i -lt 15; $i++) {
+    if (-not (Test-LocalPortOpen)) { return }
+    Start-Sleep -Seconds 2
+  }
+  throw 'Port 3000 is still occupied after stopping WakeelDashboard. No build files changed.'
+}
+
+function Assert-UnauthRoute([string]$path) {
+  $lastError = 'No response'
+  for ($i = 0; $i -lt 6; $i++) {
+    try {
+      $response = Invoke-WebRequest ('http://127.0.0.1:3000' + $path) -UseBasicParsing -TimeoutSec 20
+      $lastError = "Unexpected unauthenticated response $($response.StatusCode)"
+    } catch {
+      if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) { return }
+      $lastError = $_.Exception.Message
+    }
+    Start-Sleep -Seconds 3
+  }
+  throw "Route smoke check failed for $path : $lastError"
+}
+
 foreach ($path in @($server, $current, $BuildZip, (Join-Path $Root 'runtime\node.exe'), (Join-Path $server 'server.js'))) {
   if (-not (Test-Path -LiteralPath $path)) { throw "Required deployment input is missing: $path" }
 }
@@ -61,6 +93,7 @@ if (-not $newBuild -or $oldBuild -eq $newBuild) { throw 'Build is empty or alrea
 Write-Host "Installing build $newBuild (current: $oldBuild)."
 Stop-Dashboard
 try {
+  Wait-DashboardStopped
   Move-Item -LiteralPath $current -Destination $backup
   Move-Item -LiteralPath $stagedNext -Destination $current
   Start-ScheduledTask -TaskName WakeelDashboard
@@ -74,14 +107,7 @@ try {
   }
   if (-not $ready) { throw 'New dashboard did not become ready.' }
   foreach ($path in @('/api/live-riders', '/api/live-riders/supervisor-summary', '/api/ticketing')) {
-    try {
-      $response = Invoke-WebRequest ('http://127.0.0.1:3000' + $path) -UseBasicParsing -TimeoutSec 10
-      throw "Unexpected unauthenticated response $($response.StatusCode) from $path"
-    } catch {
-      if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 401) {
-        throw "Route smoke check failed for $path : $($_.Exception.Message)"
-      }
-    }
+    Assert-UnauthRoute $path
   }
   Write-Host "DASHBOARD BUILD INSTALLED: $newBuild" -ForegroundColor Green
   Write-Host "Previous build saved at: $backup"
