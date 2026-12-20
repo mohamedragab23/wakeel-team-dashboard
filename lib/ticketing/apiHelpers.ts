@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isTicketingDbConfigured } from '@/lib/ticketing/db/client';
-import { isTransientConnectionError, TicketRequestConflict } from '@/lib/ticketing/requestReliability';
+import { isTransientConnectionError, retryTransientConnection, TicketRequestConflict } from '@/lib/ticketing/requestReliability';
 
 export function ticketingDbUnavailableResponse(): NextResponse {
   return NextResponse.json(
@@ -20,6 +20,12 @@ export function wrapTicketingHandler<T extends (...args: never[]) => Promise<Nex
       return ticketingDbUnavailableResponse();
     }
     try {
+      const request = args[0] as { method?: string } | undefined;
+      // Safe to retry read-only requests once after a dropped DB connection.
+      // Mutations remain single-attempt here and keep their idempotency rules.
+      if (request?.method === 'GET') {
+        return await retryTransientConnection(() => handler(...args));
+      }
       return await handler(...args);
     } catch (err) {
       console.error('[ticketing]', err);
@@ -27,7 +33,11 @@ export function wrapTicketingHandler<T extends (...args: never[]) => Promise<Nex
         return NextResponse.json({success:false,error:'تم إرسال طلب بهذا المعرف ببيانات مختلفة. راجع قائمة طلباتي قبل إنشاء طلب جديد.'}, {status:409});
       }
       if (isTransientConnectionError(err)) {
-        return NextResponse.json({success:false,error:'تعذر الاتصال بنظام الطلبات مؤقتًا. بياناتك ما زالت في الصفحة؛ حاول الإرسال مرة أخرى بنفس البيانات.'}, {status:503});
+        const request = args[0] as { method?: string } | undefined;
+        const error = request?.method === 'GET'
+          ? 'تعذر تحميل بيانات التذكرة مؤقتًا. أعد المحاولة بعد لحظات.'
+          : 'تعذر الاتصال بنظام الطلبات مؤقتًا. بياناتك ما زالت في الصفحة؛ حاول الإرسال مرة أخرى بنفس البيانات.';
+        return NextResponse.json({success:false,error}, {status:503});
       }
       const safeMessages = new Set(['التذكرة غير موجودة','غير مصرح','لا يمكن تعديل طلب مغلق','لا يمكن الرد على طلب مغلق','غير مصرح بعرض هذا الطلب','ملف فارغ','الحد الأقصى 16 ميجابايت لكل ملف','نوع الملف غير مسموح (PDF, PNG, JPG فقط)','امتداد الملف غير مسموح']);
       if (err instanceof Error && safeMessages.has(err.message)) {
