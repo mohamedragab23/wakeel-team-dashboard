@@ -50,6 +50,14 @@ export async function getSupervisorCodesInAdminDataScope(
   if (parseLimitedFeatures(decoded.permissions) === null) return null;
 
   const sups = await getAllSupervisors(false);
+  return resolveSupervisorCodesInAdminDataScope(decoded, sups);
+}
+
+/** Pure scope calculation; unresolved configured roots must never widen access. */
+export function resolveSupervisorCodesInAdminDataScope(
+  decoded: AdminDataScopeJwt,
+  sups: Awaited<ReturnType<typeof getAllSupervisors>>
+): Set<string> | null {
   const index = buildSupervisorCodeIndex(sups);
 
   const byZoneList = parseAdminAllowedZonesList(decoded.dataZone);
@@ -68,10 +76,15 @@ export async function getSupervisorCodesInAdminDataScope(
     .map((r) => resolveSupervisorCodeInSheet(r, index))
     .filter((r): r is string => Boolean(r));
 
+  // A configured tree is an access boundary. If the sheet is unavailable or
+  // its root codes cannot be resolved, deny the data scope instead of
+  // treating the admin as unrestricted.
+  if (rootsRaw.length > 0 && roots.length === 0) return new Set<string>();
+
   let treeFiltered: Set<string> | null = null;
   if (roots.length > 0) {
     const tree = buildDescendantSupervisorCodesMulti(sups, roots);
-    treeFiltered = tree.size > 0 ? tree : null;
+    treeFiltered = tree;
   }
 
   if (!zoneFiltered && !treeFiltered) return null;
