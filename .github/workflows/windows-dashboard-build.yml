@@ -25,9 +25,16 @@ jobs:
       - run: npm run build
       - name: Package dashboard build
         run: python scripts/package-windows-dashboard.py
+      - name: Add guarded Windows installer
+        run: |
+          Copy-Item ops/wakeel-server/install-dashboard-build.ps1 .
+          Copy-Item ops/wakeel-server/INSTALL-DASHBOARD.cmd .
       - uses: actions/upload-artifact@v4
         with:
           name: wakeel-windows-dashboard
-          path: dashboard-build.zip
+          path: |
+            dashboard-build.zip
+            install-dashboard-build.ps1
+            INSTALL-DASHBOARD.cmd
           if-no-files-found: error
           retention-days: 14
