@@ -27,7 +27,7 @@ const STATUS_FILTER_OPTIONS: { value: LiveRiderStatusBucket | 'all'; label: stri
 ];
 
 async function fetchLiveRiders(): Promise<LiveRidersApiResponse> {
-  const res = await authFetch('/api/live-riders');
+  const res = await authFetch('/api/live-riders', { signal: AbortSignal.timeout(15_000) });
   const json = await res.json();
   if (!res.ok || !json.success) {
     throw new Error(json.error || 'تعذر تحميل بيانات العمليات المباشرة');
@@ -36,7 +36,7 @@ async function fetchLiveRiders(): Promise<LiveRidersApiResponse> {
 }
 
 async function fetchSupervisorSummary() {
-  const res = await authFetch('/api/live-riders/supervisor-summary');
+  const res = await authFetch('/api/live-riders/supervisor-summary', { signal: AbortSignal.timeout(15_000) });
   const json = await res.json();
   if (!res.ok || !json.success) {
     throw new Error(json.error || 'تعذر تحميل ملخص المشرفين');
@@ -134,10 +134,18 @@ export default function LiveRidersPage() {
           </Card>
         )}
 
-        {isError && !isLoading && (
+        {isError && !isLoading && !data && (
           <Card>
             <div className="py-10 text-center text-[#FB7185]">
               {(error as Error)?.message || 'حدث خطأ أثناء تحميل البيانات'}
+            </div>
+          </Card>
+        )}
+
+        {isError && data && (
+          <Card>
+            <div className="text-center text-amber-300">
+              تعذر تحديث البيانات الآن. المعروض أدناه هو آخر تحديث ناجح، وليس حالة مباشرة.
             </div>
           </Card>
         )}
@@ -150,7 +158,7 @@ export default function LiveRidersPage() {
           </Card>
         )}
 
-        {!isLoading && !isError && data && (
+        {!isLoading && data && (
           <>
             {/* Admin view mode toggle */}
             {isAdmin && (

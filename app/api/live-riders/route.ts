@@ -10,7 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractBearerToken } from '@/lib/requestAuth';
 import { verifyToken } from '@/lib/auth';
-import { getSupervisorRiders, getAllAssignedRiders } from '@/lib/dataService';
+import { getLiveSupervisorRiders, getLiveAssignedRiders } from '@/lib/dataService';
 import { parseAdminAllowedZonesList } from '@/lib/zones';
 import { getSupervisorCodesInAdminDataScope } from '@/lib/adminZoneScope';
 import { normalizeRiderCodeForPerformance } from '@/lib/riderCodeUtils';
@@ -82,11 +82,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Fresh Sheets join — avoid 15-min roster cache masking new assignments vs Rooster.
+    // Short shared read avoids a fresh Google Sheets call for every 20-second poll.
     let internalRiders =
       decoded.role === 'admin'
-        ? await getAllAssignedRiders(false)
-        : await getSupervisorRiders(decoded.code, false);
+        ? await getLiveAssignedRiders()
+        : await getLiveSupervisorRiders(decoded.code);
 
     if (decoded.role === 'admin') {
       const allowedSup = await getSupervisorCodesInAdminDataScope(
