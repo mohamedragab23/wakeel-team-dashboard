@@ -255,12 +255,21 @@ export default function ShiftsPage() {
     const dayMetrics = metricsByDate[activeScope];
     if (!dayMetrics) return null;
     const supervisors = reports.supervisorSummaryByDate?.[activeScope] || [];
-    const rows = (reports.reviewHoursByDate?.[activeScope]?.rows || []).filter((row) => !row.supervisor.trim());
+    const assigned = reports.assignedRowsByDate?.[activeScope] || [];
+    const unassigned = reports.unassignedRowsByDate?.[activeScope] || [];
+    const uniqueRows = new Map<string, any>();
+    for (const row of [...assigned, ...unassigned]) {
+      const id = String(row.employee_id ?? '').trim();
+      if (id && !String(row.supervisors ?? '').trim()) uniqueRows.set(id, row);
+    }
+    const hoursById = new Map((reports.reviewHoursByDate?.[activeScope]?.rows || []).map((row) => [String(row.employee_id).trim(), row]));
+    const rows = [...uniqueRows.values()];
     const classified = rows.map((row) => {
-      const rider = riderStatusByCode.get(String(row.employee_id).trim());
+      const id = String(row.employee_id).trim();
+      const rider = riderStatusByCode.get(id);
       const dashboardStatus = String(rider?.status ?? '').trim().toLowerCase();
       const hasSupervisor = Boolean(String(rider?.supervisorCode ?? row.supervisor ?? '').trim());
-      const inTerminationTab = terminationCodes.has(String(row.employee_id).trim());
+      const inTerminationTab = terminationCodes.has(id);
       const suspended = rider?.roosterSuspended === true || rider?.hasStartingPoints === false
         || ['suspended', 'موقوف', 'موقوف مؤقت', 'موقوف مؤقتًا'].includes(dashboardStatus);
       const status = inTerminationTab || (suspended && !hasSupervisor)
@@ -275,7 +284,7 @@ export default function ShiftsPage() {
     return {
       total: Math.max(0, dayMetrics.totalEmployees - supervisors.reduce((sum, row) => sum + row.total, 0)),
       booked: Math.max(0, dayMetrics.booked - supervisors.reduce((sum, row) => sum + row.booked, 0)),
-      actualHours: rows.reduce((sum, row) => sum + row.actual_hours, 0),
+      actualHours: rows.reduce((sum, row) => sum + (hoursById.get(String(row.employee_id).trim())?.actual_hours || 0), 0),
       terminated: classified.filter((row) => row.status === 'مُقال').length,
       suspended: classified.filter((row) => row.status === 'موقوف مؤقتًا').length,
       active: classified.filter((row) => row.status.startsWith('نشط')).length,
