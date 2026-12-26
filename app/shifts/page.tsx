@@ -120,6 +120,8 @@ export default function ShiftsPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [zoneFilter, setZoneFilter] = useState<string>('all');
   const [zoneMap, setZoneMap] = useState<Array<{ code?: string; name: string; region: string }>>([]);
+  const [riderStatusByCode, setRiderStatusByCode] = useState<Map<string, any>>(new Map());
+  const [terminationCodes, setTerminationCodes] = useState<Set<string>>(new Set());
 
   // --- SRS-013 Phase 1: Automatic Shift Import (additive; manual upload above is untouched) ---
   const [syncWarning,setSyncWarning] = useState(false);
@@ -172,6 +174,31 @@ export default function ShiftsPage() {
         setSyncWarning(true);
       }
     })();
+  }, [isAdmin]);
+
+  // Reconcile riders missing from supervisor totals against dashboard and Rooster status.
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [ridersRes, termsRes] = await Promise.all([
+          authFetch('/api/admin/riders'),
+          authFetch('/api/termination-requests'),
+        ]);
+        const [ridersJson, termsJson] = await Promise.all([ridersRes.json(), termsRes.json()]);
+        if (cancelled) return;
+        if (ridersJson?.success && Array.isArray(ridersJson.data)) {
+          setRiderStatusByCode(new Map(ridersJson.data.map((r: any) => [String(r.code ?? '').trim(), r]).filter(([code]: any[]) => code)));
+        }
+        if (termsJson?.success && Array.isArray(termsJson.data)) {
+          setTerminationCodes(new Set(termsJson.data.map((r: any) => String(r.riderCode ?? '').trim()).filter(Boolean)));
+        }
+      } catch {
+        // Keep the supervisor gap visible even if a secondary source is unavailable.
+      }
+    })();
+    return () => { cancelled = true; };
   }, [isAdmin]);
 
   const supervisorNamesInZone = useMemo(() => {
@@ -228,14 +255,34 @@ export default function ShiftsPage() {
     const dayMetrics = metricsByDate[activeScope];
     if (!dayMetrics) return null;
     const supervisors = reports.supervisorSummaryByDate?.[activeScope] || [];
+    const rows = (reports.reviewHoursByDate?.[activeScope]?.rows || []).filter((row) => !row.supervisor.trim());
+    const classified = rows.map((row) => {
+      const rider = riderStatusByCode.get(String(row.employee_id).trim());
+      const dashboardStatus = String(rider?.status ?? '').trim().toLowerCase();
+      const hasSupervisor = Boolean(String(rider?.supervisorCode ?? row.supervisor ?? '').trim());
+      const inTerminationTab = terminationCodes.has(String(row.employee_id).trim());
+      const suspended = rider?.roosterSuspended === true || rider?.hasStartingPoints === false
+        || ['suspended', 'موقوف', 'موقوف مؤقت', 'موقوف مؤقتًا'].includes(dashboardStatus);
+      const status = inTerminationTab || (suspended && !hasSupervisor)
+        ? 'مُقال'
+        : suspended && hasSupervisor
+          ? 'موقوف مؤقتًا'
+          : rider?.hasStartingPoints === true
+            ? hasSupervisor ? 'نشط، مشرفه غير ظاهر في HQ' : 'نشط بلا مشرف'
+            : 'غير محسوم';
+      return { ...row, status };
+    });
     return {
       total: Math.max(0, dayMetrics.totalEmployees - supervisors.reduce((sum, row) => sum + row.total, 0)),
       booked: Math.max(0, dayMetrics.booked - supervisors.reduce((sum, row) => sum + row.booked, 0)),
-      actualHours: (reports.reviewHoursByDate?.[activeScope]?.rows || [])
-        .filter((row) => !row.supervisor.trim())
-        .reduce((sum, row) => sum + row.actual_hours, 0),
+      actualHours: rows.reduce((sum, row) => sum + row.actual_hours, 0),
+      terminated: classified.filter((row) => row.status === 'مُقال').length,
+      suspended: classified.filter((row) => row.status === 'موقوف مؤقتًا').length,
+      active: classified.filter((row) => row.status.startsWith('نشط')).length,
+      activeWithSupervisor: classified.filter((row) => row.status === 'نشط، مشرفه غير ظاهر في HQ').length,
+      unresolved: classified.filter((row) => row.status === 'غير محسوم').length,
     };
-  }, [activeScope, zoneFilter, metricsByDate, reports]);
+  }, [activeScope, zoneFilter, metricsByDate, reports, riderStatusByCode, terminationCodes]);
   const reviewBySupervisor = (day:string, supervisor:string) => {
     const review=displayReports.reviewHoursByDate?.[day];
     if(!review?.supported)return null;
@@ -767,7 +814,7 @@ export default function ShiftsPage() {
                     <p className="px-4 text-sm">الأعمدة القديمة للحاجزين مبنية على يوم بداية الشفت. أعمدة الريفيو تحسب الجزء داخل اليوم، بما فيه شفت بدأ قبل منتصف الليل.</p>
                     {ridersWithoutSupervisor && ridersWithoutSupervisor.total > 0 && (
                       <p role="alert" className="mx-4 my-3 rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
-                        {ridersWithoutSupervisor.total} طيارًا في HQ بلا مشرف مسجل، ولذلك خارج تفصيل المشرفين. منهم {ridersWithoutSupervisor.booked} حاجز، و{ridersWithoutSupervisor.actualHours.toFixed(2)} ساعة تنفيذ. راجع توزيعهم في إدارة المناديب.
+                        {ridersWithoutSupervisor.total} طيارًا في HQ غير ظاهرين في تفصيل المشرفين. منهم {ridersWithoutSupervisor.booked} حاجز و{ridersWithoutSupervisor.actualHours.toFixed(2)} ساعة تنفيذ. بعد المطابقة بالكود: {ridersWithoutSupervisor.terminated} مُقال، {ridersWithoutSupervisor.suspended} موقوف مؤقتًا، {ridersWithoutSupervisor.active} نشط ({ridersWithoutSupervisor.activeWithSupervisor} منهم لهم مشرف غير ظاهر في HQ)، و{ridersWithoutSupervisor.unresolved} يحتاج مراجعة لأن بيانات الحالة غير مكتملة.
                       </p>
                     )}
                     <SupervisorTableSection
