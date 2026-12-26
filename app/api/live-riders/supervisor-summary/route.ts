@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractBearerToken } from '@/lib/requestAuth';
 import { verifyToken } from '@/lib/auth';
-import { getAllAssignedRiders } from '@/lib/dataService';
+import { getLiveAssignedRiders } from '@/lib/dataService';
 import { getSupervisorCodesInAdminDataScope } from '@/lib/adminZoneScope';
 import { parseAdminAllowedZonesList } from '@/lib/zones';
 import { normalizeRiderCodeForPerformance } from '@/lib/riderCodeUtils';
@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Get all riders with supervisor assignments
-    let internalRiders = await getAllAssignedRiders(false);
+    let internalRiders = await getLiveAssignedRiders();
 
     // Apply admin data scope filtering
     const allowedSup = await getSupervisorCodesInAdminDataScope(
@@ -74,6 +74,12 @@ export async function GET(request: NextRequest) {
     // Get live snapshot
     const cityId = getRoosterLiveCityId();
     const snapshot = await getLiveRidersSnapshot(cityId);
+    if (!snapshot) {
+      return NextResponse.json(
+        { success: false, error: 'اتصال روستر متوقف حاليًا ولا توجد بيانات محفوظة. ملخص المشرفين غير متاح حتى تعود المزامنة.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
     const liveByNormalizedId = new Map<string, LiveRider>();
     for (const lr of snapshot?.riders ?? []) {
       liveByNormalizedId.set(normalizeRiderCodeForPerformance(lr.riderId), lr);

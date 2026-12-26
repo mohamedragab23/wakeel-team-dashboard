@@ -12,6 +12,7 @@ import { createTicket, listTickets } from '@/lib/ticketing/services/ticketServic
 import { createTicketSchema, listTicketsQuerySchema } from '@/lib/ticketing/validators';
 import { validateUpload } from '@/lib/ticketing/storage/sanitize';
 import * as Sentry from '@sentry/nextjs';
+import { isTicketRequestId } from '@/lib/ticketing/requestReliability';
 
 export const dynamic = 'force-dynamic';
 
@@ -77,7 +78,11 @@ export const POST = wrapTicketingHandler(async (request: NextRequest) => {
     size: file.size,
     buffer: Buffer.from(await file.arrayBuffer()),
   })));
-  const ticket = await createTicket(parsed.data, actorFromJwt(decoded!), uploads);
+  const requestId = request.headers.get('idempotency-key')?.trim();
+  if (requestId && !isTicketRequestId(requestId)) {
+    return NextResponse.json({success:false,error:'معرف الطلب غير صالح'}, {status:400});
+  }
+  const ticket = await createTicket(parsed.data, actorFromJwt(decoded!), uploads, requestId);
 
   return NextResponse.json({ success: true, data: ticket }, { status: 201 });
 });

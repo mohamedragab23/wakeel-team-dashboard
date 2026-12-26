@@ -341,15 +341,31 @@ export function filterEmployeesWakeel3Cities(employees: LegacyEmployeeRow[]): Le
   });
 }
 
+/** The Rooster export is for one city, so its HQ denominator must use that city too. */
+export function filterEmployeesForRoosterCity(employees: LegacyEmployeeRow[], cityLabel: string): LegacyEmployeeRow[] {
+  const key = (value: string) => value.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const selected = key(cityLabel);
+  if (selected === 'alexandria' || selected === 'mansoura') {
+    return employees.filter((employee) => key(employee.city).includes(selected));
+  }
+  if (selected === 'cairo') {
+    return employees.filter((employee) => {
+      const city = key(employee.city);
+      return !city.includes('alexandria') && !city.includes('mansoura');
+    });
+  }
+  return [];
+}
+
 export function filterEmployeesForViewer(
   employees: LegacyEmployeeRow[],
   decoded: { role?: string; name?: string; code?: string } | null,
   opts?: { allowedSupervisorNames?: Set<string> | null }
 ): LegacyEmployeeRow[] {
-  if (!decoded) return employees;
+  if (!decoded) return [];
   if (decoded.role === 'admin') {
     const allow = opts?.allowedSupervisorNames;
-    if (allow && allow.size > 0) {
+    if (allow) {
       return employees.filter((e) => allow.has(norm(e.supervisors)));
     }
     return employees;
@@ -359,7 +375,7 @@ export function filterEmployeesForViewer(
   const viewerCode = normLower(decoded.code || '');
   return employees.filter((e) => {
     const sup = normLower(e.supervisors);
-    return sup === viewerName || sup === viewerCode;
+    return (viewerName !== '' && sup === viewerName) || (viewerCode !== '' && sup === viewerCode);
   });
 }
 

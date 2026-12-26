@@ -1,6 +1,6 @@
 import { parseExcelOrStringDateToIso } from './shiftAutomationLegacy';
 
-export type ReviewHoursRow = { employee_id:string; supervisor:string; booked_hours:number; actual_hours:number; sessions:number; incomplete_actual:number; evaluated_sessions:number; published_sessions:number; future_sessions:number; no_show_sessions:number };
+export type ReviewHoursRow = { employee_id:string; supervisor:string; booked_hours:number; actual_hours:number; remaining_booked_hours:number; next_published_start:string|null; sessions:number; incomplete_actual:number; evaluated_sessions:number; published_sessions:number; future_sessions:number; no_show_sessions:number };
 function seconds(value:unknown):number|null {
   if (value == null || value === '') return null;
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.getHours()*3600+value.getMinutes()*60+value.getSeconds()+value.getMilliseconds()/1000;
@@ -76,13 +76,20 @@ export function calculateReviewHours(
       const key=shiftId ? 'id:'+shiftId : planned ? JSON.stringify([id,planned[0],planned[1],status]) : JSON.stringify([id,actual?.[0],actual?.[1],status]);
       if(seen.has(key))continue;
       seen.add(key);
-      const item=accum.get(id)||{employee_id:id,supervisor:allowed.get(id)!,booked_hours:0,actual_hours:0,sessions:0,incomplete_actual:0,evaluated_sessions:0,published_sessions:0,future_sessions:0,no_show_sessions:0};
+      const item:ReviewHoursRow=accum.get(id)||{employee_id:id,supervisor:allowed.get(id)!,booked_hours:0,actual_hours:0,remaining_booked_hours:0,next_published_start:null,sessions:0,incomplete_actual:0,evaluated_sessions:0,published_sessions:0,future_sessions:0,no_show_sessions:0};
       if(noShow){item.no_show_sessions++;accum.set(id,item);continue;}
       item.booked_hours+=bookedHours;
       if(bookedHours) item.sessions++;
       if(status==='EVALUATED')item.evaluated_sessions++;
       if(status==='PUBLISHED' && bookedHours) item.published_sessions++;
-      if(status==='PUBLISHED' && bookedHours && planned && planned[0]>nowWall)item.future_sessions++;
+      if(status==='PUBLISHED' && bookedHours && planned) {
+        item.remaining_booked_hours+=Math.max(0,Math.min(planned[1],dayStart+86400000)-Math.max(planned[0],dayStart,nowWall))/3600000;
+        if(planned[0]>nowWall) {
+          item.future_sessions++;
+          const start=new Date(planned[0]).toISOString().slice(0,16).replace('T',' ');
+          if(!item.next_published_start || start<item.next_published_start)item.next_published_start=start;
+        }
+      }
       if(actual) item.actual_hours+=actualHours;
       else if(bookedHours && (as!==null||ae!==null||ad1||ad2)) item.incomplete_actual++;
       accum.set(id,item);

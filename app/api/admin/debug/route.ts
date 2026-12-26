@@ -9,7 +9,7 @@ import { verifyToken } from '@/lib/auth';
 import { assertAdminApiAccess } from '@/lib/adminApiAccess';
 import { getSheetData } from '@/lib/googleSheets';
 import { getSupervisorRiders } from '@/lib/dataService';
-import { getSupervisorPerformanceFiltered } from '@/lib/dataFilter';
+import { formatDailySheetDate, getSupervisorPerformanceFiltered } from '@/lib/dataFilter';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
               // ISO format
               const parsed = new Date(dateStr + 'T00:00:00');
               if (!isNaN(parsed.getTime())) {
-                parsedDate = parsed.toISOString().split('T')[0];
+                parsedDate = formatDailySheetDate(parsed);
               }
             } else if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(dateStr)) {
               // M/D/YYYY or D/M/YYYY format
@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
                 const year = parseInt(parts[2]);
                 const parsed = new Date(year, month, day);
                 if (!isNaN(parsed.getTime()) && parsed.getDate() === day && parsed.getMonth() === month) {
-                  parsedDate = parsed.toISOString().split('T')[0];
+                  parsedDate = formatDailySheetDate(parsed);
                 } else {
                   // Try D/M/YYYY (European format)
                   const day2 = parseInt(parts[0]);
@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
                   const year2 = parseInt(parts[2]);
                   const parsed2 = new Date(year2, month2, day2);
                   if (!isNaN(parsed2.getTime()) && parsed2.getDate() === day2 && parsed2.getMonth() === month2) {
-                    parsedDate = parsed2.toISOString().split('T')[0];
+                    parsedDate = formatDailySheetDate(parsed2);
                   }
                 }
               }
@@ -77,7 +77,7 @@ export async function GET(request: NextRequest) {
               // Standard Date parsing
               const dateObj = new Date(dateStr);
               if (!isNaN(dateObj.getTime()) && dateObj.getFullYear() > 1900 && dateObj.getFullYear() < 2100) {
-                parsedDate = dateObj.toISOString().split('T')[0];
+                parsedDate = formatDailySheetDate(dateObj);
               }
             }
           } catch (e) {

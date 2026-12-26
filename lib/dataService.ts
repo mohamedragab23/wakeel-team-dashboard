@@ -94,6 +94,43 @@ export async function getAssignedRidersForReview(): Promise<Rider[]> {
   return readAssignedRiders(await getSheetDataOrThrow('المناديب', false), () => true);
 }
 
+// Live 3PL polls frequently. Share a fresh assignment read across viewers for
+// 30 seconds, without using the 15-minute general roster cache. A failed read
+// is never cached as an empty roster.
+const LIVE_ASSIGNMENTS_TTL_MS = 30_000;
+const LIVE_ASSIGNMENTS_TIMEOUT_MS = 12_000;
+let liveAssignmentsCache: { riders: Rider[]; expiresAt: number } | null = null;
+let liveAssignmentsLoad: Promise<Rider[]> | null = null;
+
+export async function getLiveAssignedRiders(): Promise<Rider[]> {
+  if (liveAssignmentsCache && Date.now() < liveAssignmentsCache.expiresAt) {
+    return liveAssignmentsCache.riders;
+  }
+  if (liveAssignmentsLoad) return liveAssignmentsLoad;
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error('Live assignments read timed out')), LIVE_ASSIGNMENTS_TIMEOUT_MS);
+  });
+  liveAssignmentsLoad = Promise.race([getAssignedRidersForReview(), timeout])
+    .then((riders) => {
+      liveAssignmentsCache = { riders, expiresAt: Date.now() + LIVE_ASSIGNMENTS_TTL_MS };
+      return riders;
+    })
+    .finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+      liveAssignmentsLoad = null;
+    });
+  return liveAssignmentsLoad;
+}
+
+export async function getLiveSupervisorRiders(supervisorCode: string): Promise<Rider[]> {
+  const code = normSupervisorCodeForMatch(supervisorCode);
+  if (!code) return [];
+  const riders = await getLiveAssignedRiders();
+  return riders.filter((r) => normSupervisorCodeForMatch(r.supervisorCode) === code);
+}
+
 /** The signed-in supervisor's current roster is an access boundary. */
 export async function getCurrentSupervisorRiders(supervisorCode: string): Promise<Rider[]> {
   const code = supervisorCode.replace(/\uFEFF/g, '').trim();

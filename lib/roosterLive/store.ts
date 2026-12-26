@@ -20,8 +20,8 @@ import { isUpstashConfigured, redisGet, redisSet } from '@/lib/upstashRest';
 import { logStructured } from '@/lib/requestTrace';
 import type { LiveRidersSnapshot } from '@/lib/roosterLive/types';
 
-/** Snapshot outlives one sync interval so a single missed run self-heals silently. */
-const SNAPSHOT_TTL_MS = 10 * 60 * 1000; // 10 minutes
+/** Keep the last known snapshot through an auth outage. Readers mark it stale. */
+const SNAPSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const SNAPSHOT_TTL_SECONDS = Math.ceil(SNAPSHOT_TTL_MS / 1000);
 /** Past this age, the read API flags the data as stale in its response. */
 export const STALE_AFTER_MS = 90 * 1000; // 1.5 min — tighter than old 2.5m so UI warns sooner

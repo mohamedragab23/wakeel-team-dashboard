@@ -27,7 +27,7 @@ const STATUS_FILTER_OPTIONS: { value: LiveRiderStatusBucket | 'all'; label: stri
 ];
 
 async function fetchLiveRiders(): Promise<LiveRidersApiResponse> {
-  const res = await authFetch('/api/live-riders');
+  const res = await authFetch('/api/live-riders', { signal: AbortSignal.timeout(15_000) });
   const json = await res.json();
   if (!res.ok || !json.success) {
     throw new Error(json.error || 'تعذر تحميل بيانات العمليات المباشرة');
@@ -36,7 +36,7 @@ async function fetchLiveRiders(): Promise<LiveRidersApiResponse> {
 }
 
 async function fetchSupervisorSummary() {
-  const res = await authFetch('/api/live-riders/supervisor-summary');
+  const res = await authFetch('/api/live-riders/supervisor-summary', { signal: AbortSignal.timeout(15_000) });
   const json = await res.json();
   if (!res.ok || !json.success) {
     throw new Error(json.error || 'تعذر تحميل ملخص المشرفين');
@@ -112,7 +112,7 @@ export default function LiveRidersPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-[#EAF0FF]">العمليات المباشرة — Live 3PL</h1>
-            <p className="text-sm text-[rgba(234,240,255,0.6)] mt-1">بيانات مباشرة من طلبات، تُحدَّث تلقائياً كل دقيقة تقريباً</p>
+            <p className="text-sm text-[rgba(234,240,255,0.6)] mt-1">بيانات من آخر مزامنة Rooster؛ يتم تحديث العرض تلقائياً كل 20 ثانية</p>
           </div>
           <div className="flex items-center gap-2 text-xs text-[rgba(234,240,255,0.6)]">
             {isFetching && <Badge variant="info">جارِ التحديث…</Badge>}
@@ -120,7 +120,11 @@ export default function LiveRidersPage() {
             {data?.lastSyncAt && (
               <span>آخر مزامنة: {new Date(data.lastSyncAt).toLocaleTimeString('ar-EG')}</span>
             )}
-            <span>· آخر عرض منذ {secondsSinceRefresh} ثانية</span>
+            {dataUpdatedAt > 0 ? (
+              <span>· آخر عرض منذ {secondsSinceRefresh} ثانية</span>
+            ) : (
+              <span>· لم يصل تحديث ناجح بعد</span>
+            )}
           </div>
         </div>
 
@@ -130,7 +134,7 @@ export default function LiveRidersPage() {
           </Card>
         )}
 
-        {isError && !isLoading && (
+        {isError && !isLoading && !data && (
           <Card>
             <div className="py-10 text-center text-[#FB7185]">
               {(error as Error)?.message || 'حدث خطأ أثناء تحميل البيانات'}
@@ -138,7 +142,23 @@ export default function LiveRidersPage() {
           </Card>
         )}
 
-        {!isLoading && !isError && data && (
+        {isError && data && (
+          <Card>
+            <div className="text-center text-amber-300">
+              تعذر تحديث البيانات الآن. المعروض أدناه هو آخر تحديث ناجح، وليس حالة مباشرة.
+            </div>
+          </Card>
+        )}
+
+        {data?.stale && !isLoading && !isError && (
+          <Card>
+            <div className="text-center text-amber-300">
+              اتصال روستر متأخر. الأرقام أدناه من آخر مزامنة محفوظة وليست حالة مباشرة؛ لا تستخدمها لاتخاذ قرار تشغيل لحظي.
+            </div>
+          </Card>
+        )}
+
+        {!isLoading && data && (
           <>
             {/* Admin view mode toggle */}
             {isAdmin && (

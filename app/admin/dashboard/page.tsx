@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react';
 import Layout from '@/components/Layout';
 import { useQuery } from '@tanstack/react-query';
 import RecruitmentAdminDashboardSection from '@/components/recruitment/RecruitmentAdminDashboardSection';
+import Link from 'next/link';
+import { canonicalZoneName, ZONE_OPTIONS } from '@/lib/zones';
 
 interface Stats {
   totalSupervisors: number;
@@ -18,24 +20,26 @@ export default function AdminDashboardPage() {
     totalRiders: 0,
     activeRiders: 0 });
 
-  const { data: supervisorsData, isLoading: supervisorsLoading } = useQuery({
+  const { data: supervisorsData, isLoading: supervisorsLoading, isError: supervisorsFailed } = useQuery({
     queryKey: ['admin', 'supervisors'],
     queryFn: async () => {
       const res = await authFetch('/api/admin/supervisors');
       const data = await res.json();
-      return data.success ? data.data : [];
+      if (!res.ok || !data.success || !Array.isArray(data.data)) throw Error('تعذر تحميل المشرفين');
+      return data.data;
     },
     staleTime: 10 * 60 * 1000, // 10 minutes (optimized for mobile)
     gcTime: 30 * 60 * 1000, // 30 minutes
     refetchOnMount: false,
     refetchOnWindowFocus: false });
 
-  const { data: ridersData, isLoading: ridersLoading } = useQuery({
+  const { data: ridersData, isLoading: ridersLoading, isError: ridersFailed } = useQuery({
     queryKey: ['admin', 'riders'],
     queryFn: async () => {
       const res = await authFetch('/api/admin/riders');
       const data = await res.json();
-      return data.success ? data.data : [];
+      if (!res.ok || !data.success || !Array.isArray(data.data)) throw Error('تعذر تحميل الطيارين');
+      return data.data;
     },
     staleTime: 10 * 60 * 1000, // 10 minutes (optimized for mobile)
     gcTime: 30 * 60 * 1000, // 30 minutes
@@ -124,6 +128,7 @@ export default function AdminDashboardPage() {
   }, [supervisorsData, ridersData]);
 
   const statsLoading = supervisorsLoading || ridersLoading;
+  const staffingDataFailed = supervisorsFailed || ridersFailed;
 
   const statCards = [
     {
@@ -143,6 +148,26 @@ export default function AdminDashboardPage() {
       color: 'bg-purple-500' },
   ];
 
+  // Staffing coverage is intentionally calculated from the admin roster data.
+  // It is not presented as live Rooster presence; that feed is separately
+  // configured per Rooster city and may cover fewer zones than the roster.
+  const zoneCoverage = ZONE_OPTIONS.map((zone) => {
+    const zoneSupervisors = (supervisorsData ?? []).filter(
+      (row: any) => canonicalZoneName(row.region) === zone
+    );
+    const zoneRiders = (ridersData ?? []).filter(
+      (row: any) => canonicalZoneName(row.region) === zone
+    );
+    const active = zoneRiders.filter((row: any) => row.status === 'نشط' || !row.status).length;
+    return { zone, supervisors: zoneSupervisors.length, riders: zoneRiders.length, active };
+  });
+  const unassignedRiders = (ridersData ?? []).filter(
+    (row: any) => !String(row.supervisorCode ?? '').trim()
+  ).length;
+  const unlistedZoneRiders = (ridersData ?? []).filter(
+    (row: any) => !ZONE_OPTIONS.includes(canonicalZoneName(row.region) as (typeof ZONE_OPTIONS)[number])
+  ).length;
+
   return (
     <Layout>
       <div className="space-y-6">
@@ -160,12 +185,57 @@ export default function AdminDashboardPage() {
               <h3 className="text-gray-600 text-sm mb-1">{stat.label}</h3>
               {statsLoading ? (
                 <div className="h-8 w-16 bg-gray-200 rounded animate-pulse" />
+              ) : staffingDataFailed ? (
+                <p className="text-lg font-semibold text-amber-700">غير متاح</p>
               ) : (
                 <p className="text-2xl font-bold text-gray-800">{stat.value}</p>
               )}
             </div>
           ))}
         </div>
+
+        <section className="rounded-xl border border-cyan-900/40 bg-[#101923] p-5 text-[#EAF0FF]">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold">تغطية التشغيل حسب الزون</h2>
+              <p className="mt-1 text-sm text-slate-400">
+                أعداد المشرفين والطيارين المسجلين وحالة النشاط من سجل الإدارة، وليست حالة Rooster اللحظية.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 text-sm">
+              <span className="rounded-lg bg-slate-800 px-3 py-2">طيارون بدون مشرف: <b>{statsLoading ? '…' : unassignedRiders}</b></span>
+              <span className="rounded-lg bg-slate-800 px-3 py-2">زون غير مصنف: <b>{statsLoading ? '…' : unlistedZoneRiders}</b></span>
+            </div>
+          </div>
+          {staffingDataFailed ? (
+            <div role="alert" className="rounded-lg border border-amber-700/40 bg-amber-950/30 p-4 text-amber-200">
+              تعذر تحميل سجل الطيارين أو المشرفين؛ أخفينا ملخص الزونات حتى لا تظهر أعداد صفرية مضللة.
+            </div>
+          ) : statsLoading ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {ZONE_OPTIONS.map((zone) => <div key={zone} className="h-24 animate-pulse rounded-lg bg-slate-800" />)}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {zoneCoverage.map((row) => (
+                <article key={row.zone} className="rounded-lg border border-white/10 bg-[#151e29] p-4">
+                  <h3 className="font-semibold">{row.zone}</h3>
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-center text-sm">
+                    <div><b className="block text-lg text-cyan-300">{row.riders}</b><span className="text-slate-400">طيار</span></div>
+                    <div><b className="block text-lg text-emerald-300">{row.active}</b><span className="text-slate-400">نشط بالسجل</span></div>
+                    <div><b className="block text-lg text-violet-300">{row.supervisors}</b><span className="text-slate-400">مشرف</span></div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          <div className="mt-4 flex flex-wrap gap-4 text-sm">
+            <Link href="/admin/strategic-ops" className="text-cyan-300 hover:underline">مركز العمليات والتحليل لكل الزونات ←</Link>
+            <Link href="/shifts" className="text-cyan-300 hover:underline">الحجز والتنفيذ وساعات الشفتات ←</Link>
+            <Link href="/live-riders" className="text-cyan-300 hover:underline">حالة الطيارين المباشرة ←</Link>
+            <Link href="/ticketing/admin" className="text-cyan-300 hover:underline">متابعة التذاكر والتصعيدات ←</Link>
+          </div>
+        </section>
 
         {(assignmentRequestsDataFailed || terminationRequestsDataFailed || equipmentDeliveriesPendingFailed || equipmentReturnsPendingFailed || deductionsImportLogFailed) && <div role="alert" className="rounded bg-amber-100 text-amber-950 p-3">
           تعذر تحديث بعض الطلبات. لا تعتبر الأعداد الناقصة صفرًا.

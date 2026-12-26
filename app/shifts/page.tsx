@@ -98,6 +98,7 @@ export default function ShiftsPage() {
   const [loading, setLoading] = useState(false);
   const [analyzedAt, setAnalyzedAt] = useState('');
   const [analysisSource, setAnalysisSource] = useState<'rooster'|'upload'>('upload');
+  const [analyzedRoosterZone, setAnalyzedRoosterZone] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [availableDates, setAvailableDates] = useState<string[]>([]);
@@ -119,6 +120,10 @@ export default function ShiftsPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [zoneFilter, setZoneFilter] = useState<string>('all');
   const [zoneMap, setZoneMap] = useState<Array<{ code?: string; name: string; region: string }>>([]);
+  const [riderStatusByCode, setRiderStatusByCode] = useState<Map<string, any>>(new Map());
+  const [terminationCodes, setTerminationCodes] = useState<Set<string>>(new Set());
+  const [riderStatusLoad, setRiderStatusLoad] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [terminationLoad, setTerminationLoad] = useState<'loading' | 'ready' | 'error'>('loading');
 
   // --- SRS-013 Phase 1: Automatic Shift Import (additive; manual upload above is untouched) ---
   const [syncWarning,setSyncWarning] = useState(false);
@@ -173,6 +178,46 @@ export default function ShiftsPage() {
     })();
   }, [isAdmin]);
 
+  // Reconcile riders missing from supervisor totals against dashboard and Rooster status.
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    setRiderStatusLoad('loading');
+    setTerminationLoad('loading');
+    // Load each source independently. The Rooster-enriched riders endpoint can be
+    // slow; it must not hold the termination list (or vice versa) behind Promise.all.
+    void authFetch('/api/admin/riders', { cache: 'no-store' })
+      .then(async (res) => {
+        const json = await res.json();
+        if (cancelled) return;
+        if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+          setRiderStatusLoad('error');
+          return;
+        }
+        setRiderStatusByCode(new Map(json.data
+          .map((r: any) => [String(r.code ?? '').trim(), r])
+          .filter(([code]: any[]) => code)));
+        setRiderStatusLoad('ready');
+      })
+      .catch(() => { if (!cancelled) setRiderStatusLoad('error'); });
+
+    void authFetch('/api/termination-requests', { cache: 'no-store' })
+      .then(async (res) => {
+        const json = await res.json();
+        if (cancelled) return;
+        if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+          setTerminationLoad('error');
+          return;
+        }
+        setTerminationCodes(new Set(json.data
+          .map((r: any) => String(r.riderCode ?? '').trim())
+          .filter(Boolean)));
+        setTerminationLoad('ready');
+      })
+      .catch(() => { if (!cancelled) setTerminationLoad('error'); });
+    return () => { cancelled = true; };
+  }, [isAdmin]);
+
   const supervisorNamesInZone = useMemo(() => {
     if (!isAdmin || zoneFilter === 'all' || !zoneMap.length) return null;
     const labels = new Set<string>();
@@ -222,6 +267,48 @@ export default function ShiftsPage() {
     if (activeScope !== 'all' && displayMetricsByDate?.[activeScope]) return displayMetricsByDate[activeScope];
     return displayMetrics;
   }, [activeScope, displayMetricsByDate, displayMetrics]);
+  const ridersWithoutSupervisor = useMemo(() => {
+    if (activeScope === 'all' || zoneFilter !== 'all') return null;
+    const dayMetrics = metricsByDate[activeScope];
+    if (!dayMetrics) return null;
+    const supervisors = reports.supervisorSummaryByDate?.[activeScope] || [];
+    const assigned = reports.assignedRowsByDate?.[activeScope] || [];
+    const unassigned = reports.unassignedRowsByDate?.[activeScope] || [];
+    const uniqueRows = new Map<string, any>();
+    for (const row of [...assigned, ...unassigned]) {
+      const id = String(row.employee_id ?? '').trim();
+      if (id && !String(row.supervisors ?? '').trim()) uniqueRows.set(id, row);
+    }
+    const hoursById = new Map((reports.reviewHoursByDate?.[activeScope]?.rows || []).map((row) => [String(row.employee_id).trim(), row]));
+    const rows = [...uniqueRows.values()];
+    const classified = rows.map((row) => {
+      const id = String(row.employee_id).trim();
+      const rider = riderStatusByCode.get(id);
+      const dashboardStatus = String(rider?.status ?? '').trim().toLowerCase();
+      const hasSupervisor = Boolean(String(rider?.supervisorCode ?? row.supervisor ?? '').trim());
+      const inTerminationTab = terminationCodes.has(id);
+      const suspended = rider?.roosterSuspended === true || rider?.hasStartingPoints === false
+        || ['suspended', 'موقوف', 'موقوف مؤقت', 'موقوف مؤقتًا'].includes(dashboardStatus);
+      const status = inTerminationTab || (suspended && !hasSupervisor)
+        ? 'مُقال'
+        : suspended && hasSupervisor
+          ? 'موقوف مؤقتًا'
+          : rider?.hasStartingPoints === true
+            ? hasSupervisor ? 'نشط، مشرفه غير ظاهر في HQ' : 'نشط بلا مشرف'
+            : 'غير محسوم';
+      return { ...row, status };
+    });
+    return {
+      total: Math.max(0, dayMetrics.totalEmployees - supervisors.reduce((sum, row) => sum + row.total, 0)),
+      booked: Math.max(0, dayMetrics.booked - supervisors.reduce((sum, row) => sum + row.booked, 0)),
+      actualHours: rows.reduce((sum, row) => sum + (hoursById.get(String(row.employee_id).trim())?.actual_hours || 0), 0),
+      terminated: classified.filter((row) => row.status === 'مُقال').length,
+      suspended: classified.filter((row) => row.status === 'موقوف مؤقتًا').length,
+      active: classified.filter((row) => row.status.startsWith('نشط')).length,
+      activeWithSupervisor: classified.filter((row) => row.status === 'نشط، مشرفه غير ظاهر في HQ').length,
+      unresolved: classified.filter((row) => row.status === 'غير محسوم').length,
+    };
+  }, [activeScope, zoneFilter, metricsByDate, reports, riderStatusByCode, terminationCodes]);
   const reviewBySupervisor = (day:string, supervisor:string) => {
     const review=displayReports.reviewHoursByDate?.[day];
     if(!review?.supported)return null;
@@ -239,9 +326,10 @@ export default function ShiftsPage() {
 
   /** Shared by both the manual-upload flow and the Phase-1 auto-import flow --
    *  both hit endpoints returning the identical `analyzeLegacyShifts()` shape. */
-  const applyAnalyzedResult = (data: any, successMessage: string) => {
+  const applyAnalyzedResult = (data: any, successMessage: string, roosterZone: string | null = null) => {
     setAnalyzedAt(new Date().toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}));
     setAnalysisSource(successMessage.includes('Rooster') ? 'rooster' : 'upload');
+    setAnalyzedRoosterZone(roosterZone);
     setAvailableDates(Array.isArray(data.availableDates) ? data.availableDates : []);
     setDatesUsed(Array.isArray(data.datesUsed) ? data.datesUsed : []);
     setMetrics(data.metrics || {});
@@ -316,7 +404,7 @@ export default function ShiftsPage() {
         setMessage({ type: 'err', text });
         return;
       }
-      applyAnalyzedResult(data, `تم الاستيراد التلقائي من Rooster (${autoImportZone}) بدون رفع ملفات — مطابق لنفس منطق التحليل.`);
+      applyAnalyzedResult(data, `تم الاستيراد التلقائي من Rooster (${autoImportZone}) بدون رفع ملفات — مطابق لنفس منطق التحليل.`, autoImportZone);
     } catch (e: any) {
       setMessage({ type: 'err', text: e?.message || 'خطأ غير متوقع' });
     } finally {
@@ -534,7 +622,7 @@ export default function ShiftsPage() {
 
             <div className="grid gap-3 sm:grid-cols-3">
               <Card className="p-4">
-                <p className="text-xs text-[rgba(234,240,255,0.55)]">HQ (Wakeel + 3 مدن)</p>
+                <p className="text-xs text-[rgba(234,240,255,0.55)]">HQ (Wakeel — {analyzedRoosterZone || '3 مدن'})</p>
                 <p className="text-2xl font-bold text-[#EAF0FF]">{scopedMetrics.totalEmployees ?? '—'}</p>
               </Card>
               <Card className="p-4">
@@ -750,6 +838,20 @@ export default function ShiftsPage() {
                       ملخص حسب المشرف — {activeScope}
                     </div>
                     <p className="px-4 text-sm">الأعمدة القديمة للحاجزين مبنية على يوم بداية الشفت. أعمدة الريفيو تحسب الجزء داخل اليوم، بما فيه شفت بدأ قبل منتصف الليل.</p>
+                    {ridersWithoutSupervisor && ridersWithoutSupervisor.total > 0 && (
+                      <p role="alert" className="mx-4 my-3 rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+                        {ridersWithoutSupervisor.total} طيارًا في HQ غير ظاهرين في تفصيل المشرفين. منهم {ridersWithoutSupervisor.booked} حاجز و{ridersWithoutSupervisor.actualHours.toFixed(2)} ساعة تنفيذ.{' '}
+                        {riderStatusLoad === 'ready' && terminationLoad === 'ready' ? (
+                          <>بعد المطابقة بالكود: {ridersWithoutSupervisor.terminated} مُقال، {ridersWithoutSupervisor.suspended} موقوف مؤقتًا، {ridersWithoutSupervisor.active} نشط ({ridersWithoutSupervisor.activeWithSupervisor} منهم لهم مشرف غير ظاهر في HQ)، و{ridersWithoutSupervisor.unresolved} يحتاج مراجعة لأن بيانات الحالة غير مكتملة.</>
+                        ) : (
+                          <span className="text-amber-200">
+                            {riderStatusLoad === 'error' || terminationLoad === 'error'
+                              ? 'تعذر تحميل مصدر حالة الطيارين أو طلبات الإقالة؛ أعد تحميل الصفحة قبل اعتماد التصنيف.'
+                              : 'جاري تحميل بيانات حالة الطيارين وطلبات الإقالة؛ لن يظهر التصنيف قبل اكتمال المصدرين.'}
+                          </span>
+                        )}
+                      </p>
+                    )}
                     <SupervisorTableSection
                       fileNameBase={`shifts-supervisor-summary-${safeFilePart(activeScope)}`}
                       sheetName="summary"
@@ -836,7 +938,21 @@ export default function ShiftsPage() {
                             <p>حجز صالح {supervisorReview.filter(r=>r.sessions>0).length} طيار • اشتغل Evaluated {supervisorReview.filter(r=>r.evaluated_sessions>0).length} • لسه هيفتح {supervisorReview.filter(r=>r.future_sessions>0).length} • لديه Published لم يُقيَّم {supervisorReview.filter(r=>r.published_sessions>0).length}</p>
                             <p>غياب No-Show {supervisorReview.filter(r=>r.no_show_sessions>0).length} طيار في {supervisorReview.reduce((n,r)=>n+r.no_show_sessions,0)} شفت • حجز {supervisorReview.reduce((n,r)=>n+r.booked_hours,0).toFixed(2)} ساعة • تنفيذ {supervisorReview.reduce((n,r)=>n+r.actual_hours,0).toFixed(2)} ساعة</p>
                             <p>قد يظهر الطيار في أكثر من فئة عندما يكون لديه عدة شفتات. الشفت العابر لليوم محسوب بقدر الجزء داخل اليوم.</p>
-                            <div className="overflow-auto max-h-80"><table className="w-full text-right"><thead><tr>{['الكود','الطيار','حجز ساعة','تنفيذ ساعة','Evaluated','Published','No-Show'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{supervisorReview.map(r=><tr key={r.employee_id} className="border-t border-white/10">{[r.employee_id,nameById.get(r.employee_id)||'—',r.booked_hours.toFixed(2),r.actual_hours.toFixed(2),r.evaluated_sessions,r.published_sessions,r.no_show_sessions].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>
+                            <SupervisorTableSection
+                              title="تفاصيل ساعات الطيارين"
+                              fileNameBase={`shifts-review-${safeFilePart(activeScope)}-${safeFilePart(sup)}`}
+                              sheetName="review"
+                              exportDisabled={supervisorReview.length === 0}
+                              getExportRows={() => supervisorReview.map(r=>({
+                                'الكود':r.employee_id, 'الطيار':nameById.get(r.employee_id)||'—',
+                                'حجز ساعة':r.booked_hours, 'تنفيذ ساعة':r.actual_hours,
+                                'ساعات مخططة متبقية':r.remaining_booked_hours,
+                                'شفتات مستقبلية':r.future_sessions, 'أقرب شفت':r.next_published_start||'—',
+                                'Evaluated':r.evaluated_sessions, 'Published':r.published_sessions, 'No-Show':r.no_show_sessions,
+                              }))}
+                            >
+                              <div className="overflow-auto max-h-80"><table className="w-full text-right"><thead><tr>{['الكود','الطيار','حجز ساعة','تنفيذ ساعة','متبقي ساعة','شفتات مستقبلية','أقرب شفت','Evaluated','Published','No-Show'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{supervisorReview.map(r=><tr key={r.employee_id} className="border-t border-white/10">{[r.employee_id,nameById.get(r.employee_id)||'—',r.booked_hours.toFixed(2),r.actual_hours.toFixed(2),r.remaining_booked_hours.toFixed(2),r.future_sessions,r.next_published_start||'—',r.evaluated_sessions,r.published_sessions,r.no_show_sessions].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>
+                            </SupervisorTableSection>
                           </div> : <p role="alert">تفاصيل الريفيو غير متاحة لعدم اكتمال الأعمدة المطلوبة.</p>}
                           <div className="grid gap-3 sm:grid-cols-4">
                             <Card className="p-4">
