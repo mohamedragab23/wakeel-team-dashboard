@@ -341,6 +341,22 @@ export function filterEmployeesWakeel3Cities(employees: LegacyEmployeeRow[]): Le
   });
 }
 
+/** The Rooster export is for one city, so its HQ denominator must use that city too. */
+export function filterEmployeesForRoosterCity(employees: LegacyEmployeeRow[], cityLabel: string): LegacyEmployeeRow[] {
+  const key = (value: string) => value.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const selected = key(cityLabel);
+  if (selected === 'alexandria' || selected === 'mansoura') {
+    return employees.filter((employee) => key(employee.city).includes(selected));
+  }
+  if (selected === 'cairo') {
+    return employees.filter((employee) => {
+      const city = key(employee.city);
+      return !city.includes('alexandria') && !city.includes('mansoura');
+    });
+  }
+  return [];
+}
+
 export function filterEmployeesForViewer(
   employees: LegacyEmployeeRow[],
   decoded: { role?: string; name?: string; code?: string } | null,

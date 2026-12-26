@@ -2,6 +2,7 @@ import { getShiftsSheetData } from '@/lib/googleSheets';
 import { calculateReviewHours, reviewDates } from '@/lib/shiftHoursReview';
 import {
   buildEmployeesFromAllSheet,
+  filterEmployeesForRoosterCity,
   computeCityPivotForDate,
   filterEmployeesForViewer,
   filterEmployeesWakeel3Cities,
@@ -24,6 +25,8 @@ export type AnalyzeLegacyShiftsInput = {
   rangeStart: string; // YYYY-MM-DD
   rangeEnd: string; // YYYY-MM-DD
   selectedDates: string[]; // YYYY-MM-DD
+  /** Scope the HQ denominator to the city of an automatic Rooster export. */
+  roosterCity?: string;
 };
 
 function norm(v: any): string {
@@ -60,6 +63,7 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
   // HQ source: shifts sheet tab "all"
   let employees = buildEmployeesFromAllSheet(shiftsAllMatrix);
   employees = filterEmployeesWakeel3Cities(employees);
+  if (input.roosterCity) employees = filterEmployeesForRoosterCity(employees, input.roosterCity);
   employees = filterEmployeesForViewer(employees, input.viewer, {
     allowedSupervisorNames: input.allowedSupervisorNames ?? null,
   });

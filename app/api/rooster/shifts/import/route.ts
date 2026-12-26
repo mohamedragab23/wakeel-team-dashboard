@@ -190,6 +190,7 @@ export async function POST(request: NextRequest) {
       rangeStart: startDate,
       rangeEnd: endDate,
       selectedDates: [],
+      roosterCity: zone,
     });
 
     void appendAuditLog({

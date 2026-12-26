@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {calculateReviewHours,reviewDates} from './shiftHoursReview';
-import {parseCsvToObjects} from './shiftAutomationLegacy';
+import {filterEmployeesForRoosterCity,parseCsvToObjects} from './shiftAutomationLegacy';
 import {filterShiftsReportsBySupervisorNames} from './shiftsAdminZoneFilter';
 import {shiftImportRanges} from './shiftImportRange';
 
@@ -14,6 +14,17 @@ const file=parseCsvToObjects(`shift id,employee id,shift status,planned start da
 6,4,PUBLISHED,2026-12-15,2026-12-15,10:00,11:00,,,,
 `);
 const employees=[{employee_id:'1',supervisors:'A'},{employee_id:'2',supervisors:'A'},{employee_id:'3',supervisors:'B'},{employee_id:'4',supervisors:'B'}];
+test('automatic import uses only the selected Rooster city for HQ',()=>{
+  const hq=[
+    {employee_id:'1',employee_name:'A',contract_name:'wakeel',city:'Alexandria',supervisors:'A'},
+    {employee_id:'2',employee_name:'B',contract_name:'wakeel',city:'Mansoura',supervisors:'B'},
+    {employee_id:'3',employee_name:'C',contract_name:'wakeel',city:'Nasr city',supervisors:'C'},
+    {employee_id:'4',employee_name:'D',contract_name:'wakeel',city:'Heliopolis',supervisors:'D'},
+  ];
+  assert.deepEqual(filterEmployeesForRoosterCity(hq,'Alexandria').map(r=>r.employee_id),['1']);
+  assert.deepEqual(filterEmployeesForRoosterCity(hq,'Mansoura').map(r=>r.employee_id),['2']);
+  assert.deepEqual(filterEmployeesForRoosterCity(hq,'Cairo').map(r=>r.employee_id),['3','4']);
+});
 test('clips overnight and keeps distinct riders, statuses and sessions',()=>{
   const result=calculateReviewHours([file,file],'2026-12-15',employees,new Date('2026-12-15T09:00:00Z'));
   const a=result.rows.find(r=>r.employee_id==='1')!;
