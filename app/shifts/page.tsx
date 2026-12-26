@@ -122,6 +122,8 @@ export default function ShiftsPage() {
   const [zoneMap, setZoneMap] = useState<Array<{ code?: string; name: string; region: string }>>([]);
   const [riderStatusByCode, setRiderStatusByCode] = useState<Map<string, any>>(new Map());
   const [terminationCodes, setTerminationCodes] = useState<Set<string>>(new Set());
+  const [riderStatusLoad, setRiderStatusLoad] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [terminationLoad, setTerminationLoad] = useState<'loading' | 'ready' | 'error'>('loading');
 
   // --- SRS-013 Phase 1: Automatic Shift Import (additive; manual upload above is untouched) ---
   const [syncWarning,setSyncWarning] = useState(false);
@@ -180,24 +182,39 @@ export default function ShiftsPage() {
   useEffect(() => {
     if (!isAdmin) return;
     let cancelled = false;
-    (async () => {
-      try {
-        const [ridersRes, termsRes] = await Promise.all([
-          authFetch('/api/admin/riders'),
-          authFetch('/api/termination-requests'),
-        ]);
-        const [ridersJson, termsJson] = await Promise.all([ridersRes.json(), termsRes.json()]);
+    setRiderStatusLoad('loading');
+    setTerminationLoad('loading');
+    // Load each source independently. The Rooster-enriched riders endpoint can be
+    // slow; it must not hold the termination list (or vice versa) behind Promise.all.
+    void authFetch('/api/admin/riders', { cache: 'no-store' })
+      .then(async (res) => {
+        const json = await res.json();
         if (cancelled) return;
-        if (ridersJson?.success && Array.isArray(ridersJson.data)) {
-          setRiderStatusByCode(new Map(ridersJson.data.map((r: any) => [String(r.code ?? '').trim(), r]).filter(([code]: any[]) => code)));
+        if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+          setRiderStatusLoad('error');
+          return;
         }
-        if (termsJson?.success && Array.isArray(termsJson.data)) {
-          setTerminationCodes(new Set(termsJson.data.map((r: any) => String(r.riderCode ?? '').trim()).filter(Boolean)));
+        setRiderStatusByCode(new Map(json.data
+          .map((r: any) => [String(r.code ?? '').trim(), r])
+          .filter(([code]: any[]) => code)));
+        setRiderStatusLoad('ready');
+      })
+      .catch(() => { if (!cancelled) setRiderStatusLoad('error'); });
+
+    void authFetch('/api/termination-requests', { cache: 'no-store' })
+      .then(async (res) => {
+        const json = await res.json();
+        if (cancelled) return;
+        if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+          setTerminationLoad('error');
+          return;
         }
-      } catch {
-        // Keep the supervisor gap visible even if a secondary source is unavailable.
-      }
-    })();
+        setTerminationCodes(new Set(json.data
+          .map((r: any) => String(r.riderCode ?? '').trim())
+          .filter(Boolean)));
+        setTerminationLoad('ready');
+      })
+      .catch(() => { if (!cancelled) setTerminationLoad('error'); });
     return () => { cancelled = true; };
   }, [isAdmin]);
 
@@ -823,7 +840,16 @@ export default function ShiftsPage() {
                     <p className="px-4 text-sm">الأعمدة القديمة للحاجزين مبنية على يوم بداية الشفت. أعمدة الريفيو تحسب الجزء داخل اليوم، بما فيه شفت بدأ قبل منتصف الليل.</p>
                     {ridersWithoutSupervisor && ridersWithoutSupervisor.total > 0 && (
                       <p role="alert" className="mx-4 my-3 rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
-                        {ridersWithoutSupervisor.total} طيارًا في HQ غير ظاهرين في تفصيل المشرفين. منهم {ridersWithoutSupervisor.booked} حاجز و{ridersWithoutSupervisor.actualHours.toFixed(2)} ساعة تنفيذ. بعد المطابقة بالكود: {ridersWithoutSupervisor.terminated} مُقال، {ridersWithoutSupervisor.suspended} موقوف مؤقتًا، {ridersWithoutSupervisor.active} نشط ({ridersWithoutSupervisor.activeWithSupervisor} منهم لهم مشرف غير ظاهر في HQ)، و{ridersWithoutSupervisor.unresolved} يحتاج مراجعة لأن بيانات الحالة غير مكتملة.
+                        {ridersWithoutSupervisor.total} طيارًا في HQ غير ظاهرين في تفصيل المشرفين. منهم {ridersWithoutSupervisor.booked} حاجز و{ridersWithoutSupervisor.actualHours.toFixed(2)} ساعة تنفيذ.{' '}
+                        {riderStatusLoad === 'ready' && terminationLoad === 'ready' ? (
+                          <>بعد المطابقة بالكود: {ridersWithoutSupervisor.terminated} مُقال، {ridersWithoutSupervisor.suspended} موقوف مؤقتًا، {ridersWithoutSupervisor.active} نشط ({ridersWithoutSupervisor.activeWithSupervisor} منهم لهم مشرف غير ظاهر في HQ)، و{ridersWithoutSupervisor.unresolved} يحتاج مراجعة لأن بيانات الحالة غير مكتملة.</>
+                        ) : (
+                          <span className="text-amber-200">
+                            {riderStatusLoad === 'error' || terminationLoad === 'error'
+                              ? 'تعذر تحميل مصدر حالة الطيارين أو طلبات الإقالة؛ أعد تحميل الصفحة قبل اعتماد التصنيف.'
+                              : 'جاري تحميل بيانات حالة الطيارين وطلبات الإقالة؛ لن يظهر التصنيف قبل اكتمال المصدرين.'}
+                          </span>
+                        )}
                       </p>
                     )}
                     <SupervisorTableSection
