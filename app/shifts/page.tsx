@@ -98,6 +98,7 @@ export default function ShiftsPage() {
   const [loading, setLoading] = useState(false);
   const [analyzedAt, setAnalyzedAt] = useState('');
   const [analysisSource, setAnalysisSource] = useState<'rooster'|'upload'>('upload');
+  const [analyzedRoosterZone, setAnalyzedRoosterZone] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [availableDates, setAvailableDates] = useState<string[]>([]);
@@ -222,6 +223,19 @@ export default function ShiftsPage() {
     if (activeScope !== 'all' && displayMetricsByDate?.[activeScope]) return displayMetricsByDate[activeScope];
     return displayMetrics;
   }, [activeScope, displayMetricsByDate, displayMetrics]);
+  const ridersWithoutSupervisor = useMemo(() => {
+    if (activeScope === 'all' || zoneFilter !== 'all') return null;
+    const dayMetrics = metricsByDate[activeScope];
+    if (!dayMetrics) return null;
+    const supervisors = reports.supervisorSummaryByDate?.[activeScope] || [];
+    return {
+      total: Math.max(0, dayMetrics.totalEmployees - supervisors.reduce((sum, row) => sum + row.total, 0)),
+      booked: Math.max(0, dayMetrics.booked - supervisors.reduce((sum, row) => sum + row.booked, 0)),
+      actualHours: (reports.reviewHoursByDate?.[activeScope]?.rows || [])
+        .filter((row) => !row.supervisor.trim())
+        .reduce((sum, row) => sum + row.actual_hours, 0),
+    };
+  }, [activeScope, zoneFilter, metricsByDate, reports]);
   const reviewBySupervisor = (day:string, supervisor:string) => {
     const review=displayReports.reviewHoursByDate?.[day];
     if(!review?.supported)return null;
@@ -239,9 +253,10 @@ export default function ShiftsPage() {
 
   /** Shared by both the manual-upload flow and the Phase-1 auto-import flow --
    *  both hit endpoints returning the identical `analyzeLegacyShifts()` shape. */
-  const applyAnalyzedResult = (data: any, successMessage: string) => {
+  const applyAnalyzedResult = (data: any, successMessage: string, roosterZone: string | null = null) => {
     setAnalyzedAt(new Date().toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}));
     setAnalysisSource(successMessage.includes('Rooster') ? 'rooster' : 'upload');
+    setAnalyzedRoosterZone(roosterZone);
     setAvailableDates(Array.isArray(data.availableDates) ? data.availableDates : []);
     setDatesUsed(Array.isArray(data.datesUsed) ? data.datesUsed : []);
     setMetrics(data.metrics || {});
@@ -316,7 +331,7 @@ export default function ShiftsPage() {
         setMessage({ type: 'err', text });
         return;
       }
-      applyAnalyzedResult(data, `تم الاستيراد التلقائي من Rooster (${autoImportZone}) بدون رفع ملفات — مطابق لنفس منطق التحليل.`);
+      applyAnalyzedResult(data, `تم الاستيراد التلقائي من Rooster (${autoImportZone}) بدون رفع ملفات — مطابق لنفس منطق التحليل.`, autoImportZone);
     } catch (e: any) {
       setMessage({ type: 'err', text: e?.message || 'خطأ غير متوقع' });
     } finally {
@@ -534,7 +549,7 @@ export default function ShiftsPage() {
 
             <div className="grid gap-3 sm:grid-cols-3">
               <Card className="p-4">
-                <p className="text-xs text-[rgba(234,240,255,0.55)]">HQ (Wakeel + 3 مدن)</p>
+                <p className="text-xs text-[rgba(234,240,255,0.55)]">HQ (Wakeel — {analyzedRoosterZone || '3 مدن'})</p>
                 <p className="text-2xl font-bold text-[#EAF0FF]">{scopedMetrics.totalEmployees ?? '—'}</p>
               </Card>
               <Card className="p-4">
@@ -750,6 +765,11 @@ export default function ShiftsPage() {
                       ملخص حسب المشرف — {activeScope}
                     </div>
                     <p className="px-4 text-sm">الأعمدة القديمة للحاجزين مبنية على يوم بداية الشفت. أعمدة الريفيو تحسب الجزء داخل اليوم، بما فيه شفت بدأ قبل منتصف الليل.</p>
+                    {ridersWithoutSupervisor && ridersWithoutSupervisor.total > 0 && (
+                      <p role="alert" className="mx-4 my-3 rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+                        {ridersWithoutSupervisor.total} طيارًا في HQ بلا مشرف مسجل، ولذلك خارج تفصيل المشرفين. منهم {ridersWithoutSupervisor.booked} حاجز، و{ridersWithoutSupervisor.actualHours.toFixed(2)} ساعة تنفيذ. راجع توزيعهم في إدارة المناديب.
+                      </p>
+                    )}
                     <SupervisorTableSection
                       fileNameBase={`shifts-supervisor-summary-${safeFilePart(activeScope)}`}
                       sheetName="summary"
