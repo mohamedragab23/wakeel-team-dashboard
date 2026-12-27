@@ -166,7 +166,7 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
       const total = empIdsForSup.length;
       const notBookedCount = Math.max(0, total - bookedCount);
       const pct = total > 0 ? (bookedCount / total) * 100 : 0;
-      const totalBookedHours = reviewHoursByDate[d].rows.filter(r=>idSet.has(r.employee_id)).reduce((sum,r)=>sum+r.booked_hours,0);
+      const totalBookedHours = reviewHoursByDate[d].rows.filter(r=>idSet.has(r.employee_id)).reduce((sum,r)=>sum+r.booked_hours+r.no_show_hours,0);
 
       supSummary.push({
         supervisor: sup,

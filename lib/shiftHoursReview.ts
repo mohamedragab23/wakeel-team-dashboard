@@ -1,6 +1,6 @@
 import { parseExcelOrStringDateToIso } from './shiftAutomationLegacy';
 
-export type ReviewHoursRow = { employee_id:string; supervisor:string; booked_hours:number; actual_hours:number; sessions:number; incomplete_actual:number; evaluated_sessions:number; published_sessions:number; future_sessions:number; no_show_sessions:number };
+export type ReviewHoursRow = { employee_id:string; supervisor:string; booked_hours:number; actual_hours:number; no_show_hours:number; future_hours:number; sessions:number; incomplete_actual:number; evaluated_sessions:number; published_sessions:number; future_sessions:number; stale_published_sessions:number; no_show_sessions:number };
 function seconds(value:unknown):number|null {
   if (value == null || value === '') return null;
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.getHours()*3600+value.getMinutes()*60+value.getSeconds()+value.getMilliseconds()/1000;
@@ -67,7 +67,7 @@ export function calculateReviewHours(
       const planned=interval(value(r,'planned start date'),value(r,'planned start time'),value(r,'planned end date'),value(r,'planned end time'));
       const as=seconds(value(r,'actual start time')), ae=seconds(value(r,'actual end time'));
       const ad1=parseExcelOrStringDateToIso(value(r,'actual start date')),ad2=parseExcelOrStringDateToIso(value(r,'actual end date'));
-      const actual=interval(ad1,value(r,'actual start time'),ad2,value(r,'actual end time'));
+      const actual=status==='EVALUATED'?interval(ad1,value(r,'actual start time'),ad2,value(r,'actual end time')):null;
       const bookedHours=planned?overlap(planned,dayStart):0;
       const actualHours=actual?overlap(actual,dayStart):0;
       if(!planned && (parseExcelOrStringDateToIso(value(r,'planned start date'))===day || actualHours>0)) skipped++;
@@ -76,13 +76,14 @@ export function calculateReviewHours(
       const key=shiftId ? 'id:'+shiftId : planned ? JSON.stringify([id,planned[0],planned[1],status]) : JSON.stringify([id,actual?.[0],actual?.[1],status]);
       if(seen.has(key))continue;
       seen.add(key);
-      const item=accum.get(id)||{employee_id:id,supervisor:allowed.get(id)!,booked_hours:0,actual_hours:0,sessions:0,incomplete_actual:0,evaluated_sessions:0,published_sessions:0,future_sessions:0,no_show_sessions:0};
-      if(noShow){item.no_show_sessions++;accum.set(id,item);continue;}
+      const item=accum.get(id)||{employee_id:id,supervisor:allowed.get(id)!,booked_hours:0,actual_hours:0,no_show_hours:0,future_hours:0,sessions:0,incomplete_actual:0,evaluated_sessions:0,published_sessions:0,future_sessions:0,stale_published_sessions:0,no_show_sessions:0};
+      if(noShow){item.no_show_sessions++;item.no_show_hours+=bookedHours;accum.set(id,item);continue;}
       item.booked_hours+=bookedHours;
       if(bookedHours) item.sessions++;
       if(status==='EVALUATED')item.evaluated_sessions++;
       if(status==='PUBLISHED' && bookedHours) item.published_sessions++;
-      if(status==='PUBLISHED' && bookedHours && planned && planned[0]>nowWall)item.future_sessions++;
+      if(status==='PUBLISHED' && bookedHours && planned && planned[0]>nowWall){item.future_sessions++;item.future_hours+=bookedHours;}
+      if(status==='PUBLISHED' && bookedHours && planned && planned[1]<=nowWall)item.stale_published_sessions++;
       if(actual) item.actual_hours+=actualHours;
       else if(bookedHours && (as!==null||ae!==null||ad1||ad2)) item.incomplete_actual++;
       accum.set(id,item);

@@ -20,8 +20,10 @@ test('clips overnight and keeps distinct riders, statuses and sessions',()=>{
   const b=result.rows.find(r=>r.employee_id==='2')!;
   const c=result.rows.find(r=>r.employee_id==='3')!;
   assert.equal(a.booked_hours,3);assert.equal(a.actual_hours,.75);
+  assert.equal(a.no_show_hours,1);assert.equal(b.no_show_hours,1);
   assert.equal(a.evaluated_sessions,1);assert.equal(a.published_sessions,1);assert.equal(a.no_show_sessions,1);
   assert.equal(a.future_sessions,1);assert.equal(result.rows.find(r=>r.employee_id==='4')?.future_sessions,0);
+  assert.equal(a.future_hours,2);assert.equal(result.rows.find(r=>r.employee_id==='4')?.stale_published_sessions,1);
   assert.equal(b.sessions,0);assert.equal(b.no_show_sessions,1);
   assert.equal(c.booked_hours,.5);assert.equal(c.actual_hours,.25);
   assert.deepEqual(reviewDates([file]),['2026-12-14','2026-12-15','2026-12-16']);

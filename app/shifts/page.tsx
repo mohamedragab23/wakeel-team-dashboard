@@ -227,12 +227,14 @@ export default function ShiftsPage() {
     if(!review?.supported)return null;
     const rows=review.rows.filter(r=>r.supervisor.trim()===supervisor.trim());
     return {
-      booked:rows.filter(r=>r.sessions>0).length,
-      evaluated:rows.filter(r=>r.evaluated_sessions>0).length,
+      booked:rows.filter(r=>r.sessions+r.no_show_sessions>0).length,
+      evaluated:rows.filter(r=>r.actual_hours>0).length,
       published:rows.filter(r=>r.published_sessions>0).length,
       future:rows.filter(r=>r.future_sessions>0).length,
       noShow:rows.filter(r=>r.no_show_sessions>0).length,
       noShowShifts:rows.reduce((n,r)=>n+r.no_show_sessions,0),
+      bookedHours:rows.reduce((n,r)=>n+r.booked_hours+r.no_show_hours,0),
+      noShowHours:rows.reduce((n,r)=>n+r.no_show_hours,0),
       actual:rows.reduce((n,r)=>n+r.actual_hours,0)
     };
   };
@@ -388,7 +390,6 @@ export default function ShiftsPage() {
               </p>
             </div>
 
-            {activeScope !== 'all' && <ShiftForecast key={activeScope+String(zoneFilter)} review={displayReports.reviewHoursByDate?.[activeScope]} />}
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="block text-sm text-[#EAF0FF]">
                 الزون
@@ -546,6 +547,8 @@ export default function ShiftsPage() {
                 <p className="text-2xl font-bold text-[#EAF0FF]">{scopedMetrics.notBooked ?? '—'}</p>
               </Card>
             </div>
+
+            {activeScope !== 'all' && <ShiftForecast key={activeScope+String(zoneFilter)} review={displayReports.reviewHoursByDate?.[activeScope]} />}
 
             <Card className="p-4">
               <p className="text-sm text-[#EAF0FF] font-medium">التواريخ المستخدمة</p>
@@ -761,13 +764,14 @@ export default function ShiftsPage() {
                           الحاجزين: String(r.booked),
                           'غير الحاجزين': String(r.notBooked),
                           'نسبة الحاجزين': `${Number(r.pct || 0).toFixed(1)}%`,
-                          'إجمالي ساعات الحاجزين': Number(r.totalBookedHours || 0).toFixed(2),
+                          'ساعات حجز تشمل No-Show': Number(r.totalBookedHours || 0).toFixed(2),
                           'حاجزون في اليوم': String(reviewBySupervisor(activeScope,String(r.supervisor))?.booked ?? '—'),
                           'اشتغل Evaluated': String(reviewBySupervisor(activeScope,String(r.supervisor))?.evaluated ?? '—'),
                           'Published': String(reviewBySupervisor(activeScope,String(r.supervisor))?.published ?? '—'),
                           'لسه هيفتح': String(reviewBySupervisor(activeScope,String(r.supervisor))?.future ?? '—'),
                           'غياب طيارين': String(reviewBySupervisor(activeScope,String(r.supervisor))?.noShow ?? '—'),
                           'شفتات غياب': String(reviewBySupervisor(activeScope,String(r.supervisor))?.noShowShifts ?? '—'),
+                          'ساعات غياب': reviewBySupervisor(activeScope,String(r.supervisor))?.noShowHours.toFixed(2) ?? '—',
                           'ساعات منفذة': reviewBySupervisor(activeScope,String(r.supervisor))?.actual.toFixed(2) ?? '—' }))
                       }
                       exportDisabled={
@@ -779,7 +783,7 @@ export default function ShiftsPage() {
                       <table className="min-w-full text-sm">
                         <thead className="sticky top-0 bg-[rgba(15,18,28,0.98)]">
                           <tr className="text-[#EAF0FF]">
-                            {['المشرف', 'التاريخ', 'الإجمالي', 'الحاجزين ببداية اليوم', 'غير الحاجزين ببداية اليوم', 'نسبة الحاجزين', 'ساعات الحجز داخل اليوم', 'حاجزون داخل اليوم', 'اشتغل Evaluated', 'Published', 'لسه هيفتح', 'غياب طيارين', 'شفتات غياب', 'ساعات منفذة'].map((h) => (
+                            {['المشرف', 'التاريخ', 'الإجمالي', 'الحاجزين ببداية اليوم', 'غير الحاجزين ببداية اليوم', 'نسبة الحاجزين', 'ساعات حجز تشمل No-Show', 'حاجزون داخل اليوم', 'اشتغل فعليًا', 'Published', 'لسه هيفتح', 'غياب طيارين', 'شفتات غياب', 'ساعات غياب', 'ساعات منفذة'].map((h) => (
                               <th key={h} className="px-3 py-2 text-right border-b border-[rgba(255,255,255,0.1)] whitespace-nowrap">
                                 {h}
                               </th>
@@ -796,7 +800,7 @@ export default function ShiftsPage() {
                               <td className="px-3 py-2 text-[rgba(234,240,255,0.85)]">{String(r.notBooked)}</td>
                               <td className="px-3 py-2 text-[rgba(234,240,255,0.85)]">{`${Number(r.pct || 0).toFixed(1)}%`}</td>
                               <td className="px-3 py-2 text-[rgba(234,240,255,0.85)]">{Number(r.totalBookedHours || 0).toFixed(2)}</td>
-                              {[reviewBySupervisor(activeScope,String(r.supervisor))?.booked,reviewBySupervisor(activeScope,String(r.supervisor))?.evaluated,reviewBySupervisor(activeScope,String(r.supervisor))?.published,reviewBySupervisor(activeScope,String(r.supervisor))?.future,reviewBySupervisor(activeScope,String(r.supervisor))?.noShow,reviewBySupervisor(activeScope,String(r.supervisor))?.noShowShifts,reviewBySupervisor(activeScope,String(r.supervisor))?.actual.toFixed(2)].map((v,j)=><td key={j} className="px-3 py-2">{v ?? '—'}</td>)}
+                              {[reviewBySupervisor(activeScope,String(r.supervisor))?.booked,reviewBySupervisor(activeScope,String(r.supervisor))?.evaluated,reviewBySupervisor(activeScope,String(r.supervisor))?.published,reviewBySupervisor(activeScope,String(r.supervisor))?.future,reviewBySupervisor(activeScope,String(r.supervisor))?.noShow,reviewBySupervisor(activeScope,String(r.supervisor))?.noShowShifts,reviewBySupervisor(activeScope,String(r.supervisor))?.noShowHours.toFixed(2),reviewBySupervisor(activeScope,String(r.supervisor))?.actual.toFixed(2)].map((v,j)=><td key={j} className="px-3 py-2">{v ?? '—'}</td>)}
                             </tr>
                           ))}
                         </tbody>
@@ -833,10 +837,10 @@ export default function ShiftsPage() {
                       return (
                         <div className="space-y-4">
                           {review?.supported ? <div className="rounded-lg border border-white/20 p-4 text-sm space-y-2">
-                            <p>حجز صالح {supervisorReview.filter(r=>r.sessions>0).length} طيار • اشتغل Evaluated {supervisorReview.filter(r=>r.evaluated_sessions>0).length} • لسه هيفتح {supervisorReview.filter(r=>r.future_sessions>0).length} • لديه Published لم يُقيَّم {supervisorReview.filter(r=>r.published_sessions>0).length}</p>
-                            <p>غياب No-Show {supervisorReview.filter(r=>r.no_show_sessions>0).length} طيار في {supervisorReview.reduce((n,r)=>n+r.no_show_sessions,0)} شفت • حجز {supervisorReview.reduce((n,r)=>n+r.booked_hours,0).toFixed(2)} ساعة • تنفيذ {supervisorReview.reduce((n,r)=>n+r.actual_hours,0).toFixed(2)} ساعة</p>
+                            <p>حجز {supervisorReview.filter(r=>r.sessions+r.no_show_sessions>0).length} طيار • اشتغل فعليًا {supervisorReview.filter(r=>r.actual_hours>0).length} • لسه هيفتح {supervisorReview.filter(r=>r.future_sessions>0).length} • لديه Published لم يُقيَّم {supervisorReview.filter(r=>r.published_sessions>0).length}</p>
+                            <p>غياب No-Show {supervisorReview.filter(r=>r.no_show_sessions>0).length} طيار في {supervisorReview.reduce((n,r)=>n+r.no_show_sessions,0)} شفت ({supervisorReview.reduce((n,r)=>n+r.no_show_hours,0).toFixed(2)} ساعة) • حجز {supervisorReview.reduce((n,r)=>n+r.booked_hours+r.no_show_hours,0).toFixed(2)} ساعة • تنفيذ {supervisorReview.reduce((n,r)=>n+r.actual_hours,0).toFixed(2)} ساعة</p>
                             <p>قد يظهر الطيار في أكثر من فئة عندما يكون لديه عدة شفتات. الشفت العابر لليوم محسوب بقدر الجزء داخل اليوم.</p>
-                            <div className="overflow-auto max-h-80"><table className="w-full text-right"><thead><tr>{['الكود','الطيار','حجز ساعة','تنفيذ ساعة','Evaluated','Published','No-Show'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{supervisorReview.map(r=><tr key={r.employee_id} className="border-t border-white/10">{[r.employee_id,nameById.get(r.employee_id)||'—',r.booked_hours.toFixed(2),r.actual_hours.toFixed(2),r.evaluated_sessions,r.published_sessions,r.no_show_sessions].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>
+                            <div className="overflow-auto max-h-80"><table className="w-full text-right"><thead><tr>{['الكود','الطيار','حجز ساعة','تنفيذ ساعة','No-Show ساعة','شفتات حجز','شفتات عمل','Published','No-Show شفتات','لسه هيفتح'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{supervisorReview.map(r=><tr key={r.employee_id} className="border-t border-white/10">{[r.employee_id,nameById.get(r.employee_id)||'—',(r.booked_hours+r.no_show_hours).toFixed(2),r.actual_hours.toFixed(2),r.no_show_hours.toFixed(2),r.sessions+r.no_show_sessions,r.evaluated_sessions,r.published_sessions,r.no_show_sessions,r.future_sessions].map((v,i)=><td key={i} className="p-2">{v}</td>)}</tr>)}</tbody></table></div>
                           </div> : <p role="alert">تفاصيل الريفيو غير متاحة لعدم اكتمال الأعمدة المطلوبة.</p>}
                           <div className="grid gap-3 sm:grid-cols-4">
                             <Card className="p-4">
