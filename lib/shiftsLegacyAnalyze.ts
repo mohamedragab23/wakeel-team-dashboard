@@ -41,6 +41,31 @@ function detectFileKind(name: string): 'csv' | 'xlsx' | 'unknown' {
   return 'unknown';
 }
 
+export function collectReviewOnlyWakeelEmployees(
+  files: Array<{ name: string }>,
+  parsed: Array<{ headers: string[]; rows: Record<string, any>[] }>,
+  existingIds: Iterable<string>
+): Array<{ employee_id: string; supervisors: string; city: string }> {
+  const found: Array<{ employee_id: string; supervisors: string; city: string }> = [];
+  const known = new Set(existingIds);
+  for (let i = 0; i < parsed.length; i++) {
+    const city = files[i]?.name.match(/(?:^|[_\-])(?:eg[_\-])?(Alexandria|Mansoura|Cairo)(?:[_\- .]|$)/i)?.[1];
+    if (!city) continue;
+    const file = parsed[i];
+    const idColumn = file.headers.find((h) => h.trim().toLowerCase() === 'employee id');
+    const nameColumn = file.headers.find((h) => h.trim().toLowerCase() === 'employee name');
+    if (!idColumn || !nameColumn) continue;
+    for (const row of file.rows) {
+      if (!/WAA?KEEL/i.test(norm(row[nameColumn]))) continue;
+      const id = norm(row[idColumn]).replace(/\.0+$/, '');
+      if (!id || known.has(id)) continue;
+      known.add(id);
+      found.push({ employee_id: id, supervisors: '', city });
+    }
+  }
+  return found;
+}
+
 export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
   // Try multiple tab names for employee data
   const TAB_CANDIDATES = ['all', 'المناديب', 'الموظفين', 'employees'];
@@ -102,6 +127,15 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
     allShiftObjects.flatMap((obj) => sanitizeShiftObjectsLikeLegacy(obj))
   );
 
+  // Review may contain Wakeel riders who worked on the selected date but are
+  // missing from today's HQ sheet. Keep the legacy HQ booking denominator as
+  // it is; include these riders only in the actual Review hours and flag them
+  // as having no current supervisor. The export filename identifies its city.
+  const reviewOnlyEmployees: Array<{ employee_id: string; supervisors: string; city: string }> = [];
+  if (input.viewer.role === 'admin' && !input.allowedSupervisorNames?.size) {
+    reviewOnlyEmployees.push(...collectReviewOnlyWakeelEmployees(input.files, allShiftObjects, employees.map((e) => norm(e.employee_id))));
+  }
+
   const availableDates = Array.from(new Set([...listAvailableDates(shiftRows),...reviewDates(allShiftObjects)])).sort();
   const datesUsed = pickDatesUsed({
     availableDates,
@@ -126,7 +160,7 @@ export async function analyzeLegacyShifts(input: AnalyzeLegacyShiftsInput) {
   const totalEmployees = employees.length;
 
   for (const d of datesUsed) {
-    reviewHoursByDate[d] = calculateReviewHours(allShiftObjects, d, employees);
+    reviewHoursByDate[d] = calculateReviewHours(allShiftObjects, d, [...employees, ...reviewOnlyEmployees]);
     const shiftsForDate = shiftRows.filter((r) => norm(r.planned_start_date) === d);
     const joined = joinShiftsWithEmployees(shiftsForDate, employees);
     const assignedSet = new Set(joined.map((r) => norm(r.employee_id)).filter(Boolean));

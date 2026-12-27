@@ -4,6 +4,7 @@ import {calculateReviewHours,reviewDates} from './shiftHoursReview';
 import {parseCsvToObjects} from './shiftAutomationLegacy';
 import {filterShiftsReportsBySupervisorNames} from './shiftsAdminZoneFilter';
 import {shiftImportRanges} from './shiftImportRange';
+import {collectReviewOnlyWakeelEmployees} from './shiftsLegacyAnalyze';
 
 const file=parseCsvToObjects(`shift id,employee id,shift status,planned start date,planned end date,planned start time,planned end time,actual start date,actual end date,actual start time,actual end time
 1,1,EVALUATED,2026-12-14,2026-12-15,23:00,01:00,2026-12-14,2026-12-15,23:15,00:45
@@ -53,4 +54,20 @@ test('fetches adjacent days within Rooster export limits',()=>{
   assert.deepEqual(shiftImportRanges('2026-12-01','2026-12-31'),[{startDate:'2026-11-30',endDate:'2026-12-30'},{startDate:'2026-12-31',endDate:'2027-01-01'}]);
   assert.throws(()=>shiftImportRanges('2026-12-01','2027-01-01'));
   assert.throws(()=>shiftImportRanges('2026-02-30','2026-03-01'));
+});
+test('includes Wakeel review riders absent from HQ without changing the HQ list',()=>{
+  const csv=parseCsvToObjects(`shift id,employee id,employee name,shift status,planned start date,planned end date,planned start time,planned end time,actual start date,actual end date,actual start time,actual end time
+11,1,Assigned _WAKEEL,EVALUATED,2026-12-25,2026-12-25,10:00,11:00,2026-12-25,2026-12-25,10:00,11:00
+12,5,Former _WAKEEL,NO_SHOW,2026-12-25,2026-12-25,11:00,12:00,,,,
+13,6,Other company,EVALUATED,2026-12-25,2026-12-25,12:00,13:00,2026-12-25,2026-12-25,12:00,13:00`);
+  const hq=[{employee_id:'1',supervisors:'A',city:'Alexandria'}];
+  const missing=collectReviewOnlyWakeelEmployees([{name:'rooster_Alexandria_2026-12-24_to_2026-12-26.csv'}],[csv],hq.map(r=>r.employee_id));
+  assert.deepEqual(missing,[{employee_id:'5',supervisors:'',city:'Alexandria'}]);
+  assert.equal(hq.length,1);
+  const review=calculateReviewHours([csv],'2026-12-25',[...hq,...missing]);
+  assert.equal(review.rows.length,2);
+  const scoped=filterShiftsReportsBySupervisorNames({reviewHoursByDate:{'2026-12-25':review},assignedRowsByDate:{'2026-12-25':[{...hq[0]}]},unassignedRowsByDate:{'2026-12-25':[]},supervisorOptions:['A']},['2026-12-25'],new Set(['A']),'Alexandria');
+  assert.equal(scoped.reports.reviewHoursByDate?.['2026-12-25'].rows.length,2);
+  assert.equal(scoped.reports.supervisorSummaryByDate?.['2026-12-25'][0].totalBookedHours,1);
+  assert.equal(review.rows.reduce((sum,r)=>sum+r.booked_hours+r.no_show_hours,0),2);
 });

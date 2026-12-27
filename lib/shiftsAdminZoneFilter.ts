@@ -60,7 +60,8 @@ function uniqStrings(xs: string[]): string[] {
 export function filterShiftsReportsBySupervisorNames(
   reports: ShiftsReportsBundle,
   datesUsed: string[],
-  supervisorNames: Set<string>
+  supervisorNames: Set<string>,
+  zoneName?: string
 ): {
   metrics: { totalEmployees: number; booked: number; notBooked: number };
   metricsByDate: Record<string, { totalEmployees: number; booked: number; notBooked: number }>;
@@ -125,7 +126,7 @@ export function filterShiftsReportsBySupervisorNames(
       const total = empIdsForSup.length;
       const notBookedCount = Math.max(0, total - bookedCount);
       const pct = total > 0 ? (bookedCount / total) * 100 : 0;
-      const totalBookedHours = (reports.reviewHoursByDate?.[d]?.rows || []).filter(r=>idSet.has(normShiftId(r.employee_id))).reduce((sum,r)=>sum+r.booked_hours,0);
+      const totalBookedHours = (reports.reviewHoursByDate?.[d]?.rows || []).filter(r=>idSet.has(normShiftId(r.employee_id))).reduce((sum,r)=>sum+r.booked_hours+r.no_show_hours,0);
       supSummary.push({
         supervisor: sup,
         total,
@@ -161,7 +162,7 @@ export function filterShiftsReportsBySupervisorNames(
       assignedRowsByDate,
       unassignedRowsByDate,
       supervisorOptions,
-      reviewHoursByDate: Object.fromEntries(datesUsed.map(d => [d, {...reports.reviewHoursByDate?.[d], supported: reports.reviewHoursByDate?.[d]?.supported ?? false, skipped:reports.reviewHoursByDate?.[d]?.skipped ?? 0, rows:(reports.reviewHoursByDate?.[d]?.rows || []).filter(r=>supervisorNames.has(normShiftId(r.supervisor)))}])),
+      reviewHoursByDate: Object.fromEntries(datesUsed.map(d => [d, {...reports.reviewHoursByDate?.[d], supported: reports.reviewHoursByDate?.[d]?.supported ?? false, skipped:reports.reviewHoursByDate?.[d]?.skipped ?? 0, rows:(reports.reviewHoursByDate?.[d]?.rows || []).filter(r=>supervisorNames.has(normShiftId(r.supervisor)) || (!r.supervisor.trim() && !!zoneName && r.source_city?.toLowerCase()===zoneName.toLowerCase()))}])),
       supervisorSummaryByDate,
     },
   };

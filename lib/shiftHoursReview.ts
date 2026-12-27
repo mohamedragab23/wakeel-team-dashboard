@@ -1,6 +1,6 @@
 import { parseExcelOrStringDateToIso } from './shiftAutomationLegacy';
 
-export type ReviewHoursRow = { employee_id:string; supervisor:string; booked_hours:number; actual_hours:number; no_show_hours:number; future_hours:number; sessions:number; incomplete_actual:number; evaluated_sessions:number; published_sessions:number; future_sessions:number; stale_published_sessions:number; no_show_sessions:number };
+export type ReviewHoursRow = { employee_id:string; supervisor:string; source_city?:string; booked_hours:number; actual_hours:number; no_show_hours:number; future_hours:number; sessions:number; incomplete_actual:number; evaluated_sessions:number; published_sessions:number; future_sessions:number; stale_published_sessions:number; no_show_sessions:number };
 function seconds(value:unknown):number|null {
   if (value == null || value === '') return null;
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.getHours()*3600+value.getMinutes()*60+value.getSeconds()+value.getMilliseconds()/1000;
@@ -44,10 +44,10 @@ export function reviewDates(files:Array<{headers:string[];rows:Record<string,any
 }
 export function calculateReviewHours(
   files:Array<{headers:string[];rows:Record<string,any>[]}>, day:string,
-  employees:Array<{employee_id:string;supervisors:string}>, now=new Date()
+  employees:Array<{employee_id:string;supervisors:string;city?:string}>, now=new Date()
 ): {rows:ReviewHoursRow[]; skipped:number; supported:boolean} {
   const required=['employee id','shift status','planned start date','planned end date','planned start time','planned end time','actual start date','actual end date','actual start time','actual end time'];
-  const allowed=new Map(employees.map(e=>[String(e.employee_id).trim(),String(e.supervisors||'')]));
+  const allowed=new Map(employees.map(e=>[String(e.employee_id).trim(),{supervisor:String(e.supervisors||''),city:String(e.city||'')}]));
   const dayStart=Date.parse(day+'T00:00:00Z');
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(now);
   const part=(name:string)=>parts.find(p=>p.type===name)?.value || '00';
@@ -76,7 +76,7 @@ export function calculateReviewHours(
       const key=shiftId ? 'id:'+shiftId : planned ? JSON.stringify([id,planned[0],planned[1],status]) : JSON.stringify([id,actual?.[0],actual?.[1],status]);
       if(seen.has(key))continue;
       seen.add(key);
-      const item=accum.get(id)||{employee_id:id,supervisor:allowed.get(id)!,booked_hours:0,actual_hours:0,no_show_hours:0,future_hours:0,sessions:0,incomplete_actual:0,evaluated_sessions:0,published_sessions:0,future_sessions:0,stale_published_sessions:0,no_show_sessions:0};
+      const item=accum.get(id)||{employee_id:id,supervisor:allowed.get(id)!.supervisor,source_city:allowed.get(id)!.city,booked_hours:0,actual_hours:0,no_show_hours:0,future_hours:0,sessions:0,incomplete_actual:0,evaluated_sessions:0,published_sessions:0,future_sessions:0,stale_published_sessions:0,no_show_sessions:0};
       if(noShow){item.no_show_sessions++;item.no_show_hours+=bookedHours;accum.set(id,item);continue;}
       item.booked_hours+=bookedHours;
       if(bookedHours) item.sessions++;

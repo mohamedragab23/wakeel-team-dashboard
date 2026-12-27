@@ -188,7 +188,7 @@ export default function ShiftsPage() {
 
   const zoneFiltered = useMemo(() => {
     if (!supervisorNamesInZone) return null;
-    return filterShiftsReportsBySupervisorNames(reports as ShiftsReportsBundle, datesUsed, supervisorNamesInZone);
+    return filterShiftsReportsBySupervisorNames(reports as ShiftsReportsBundle, datesUsed, supervisorNamesInZone, zoneFilter);
   }, [supervisorNamesInZone, reports, datesUsed]);
 
   const displayMetrics = zoneFiltered?.metrics ?? metrics;
